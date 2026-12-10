@@ -1,0 +1,6 @@
+# Development builds use one dated nightly (docs/DECISIONS.md, decision 1). Move the date on
+# purpose, not by accident. `crates/fowlr` and game source must still compile on stable.
+[toolchain]
+channel = "nightly-2026-11-11"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["wasm32-unknown-unknown"]

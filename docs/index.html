@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Craig Russell Tiu // AI-mancer</title>
+<meta name="description" content="Craig Russell Tiu: game engines, agents and graphics. This portfolio is a game running on Fowlr, a Rust engine, through WebAssembly and WebGPU.">
+<meta name="theme-color" content="#0a0a0d">
+<meta property="og:title" content="Craig Russell Tiu // AI-mancer">
+<meta property="og:description" content="A portfolio that is a game: Rust, WebAssembly and WebGPU, drawn by the Fowlr engine.">
+<meta property="og:image" content="og.png">
+<link rel="icon" href="favicon.png">
+<style>
+  :root { --ink: #0a0a0d; --paper: #f4efe4; --red: #ff1d43; --cyan: #35d4cc; }
+  html, body { margin: 0; height: 100%; background: var(--ink); overflow: hidden; color: var(--paper); font: 16px/1.5 system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; outline: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  @media (pointer: fine) { canvas.live { cursor: none; } }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: var(--ink); transition: opacity .18s; z-index: 2; }
+  #load.gone { opacity: 0; pointer-events: none; }
+  #load .slash { position: absolute; left: -10vw; right: -10vw; top: 50%; height: 26vh; background: var(--red); transform: translateY(-50%) rotate(-8deg) scaleX(var(--p, 0)); transform-origin: left; transition: transform .2s; }
+  #load .word { position: relative; font: 900 italic clamp(48px, 12vw, 160px)/1 Georgia, serif; letter-spacing: -.02em; transform: rotate(-8deg) skewX(-10deg); color: var(--paper); text-shadow: 6px 6px 0 var(--ink); }
+  #load .pct { position: absolute; right: 6vw; bottom: 6vh; font: 700 14px/1 ui-monospace, monospace; letter-spacing: .2em; color: var(--cyan); }
+  #fallback { position: fixed; inset: 0; overflow: auto; padding: 8vh 6vw; box-sizing: border-box; background: var(--ink); display: none; z-index: 3; }
+  #fallback.show { display: block; }
+  #fallback h1 { font: 900 italic clamp(40px, 9vw, 110px)/0.95 Georgia, serif; margin: 0 0 .2em; transform: rotate(-3deg); }
+  #fallback h1 span { background: var(--red); padding: 0 .15em; }
+  #fallback .why { color: var(--cyan); font: 700 13px/1.6 ui-monospace, monospace; letter-spacing: .12em; max-width: 60ch; }
+  #fallback ul { list-style: none; padding: 0; columns: 2 320px; margin-top: 3em; }
+  #fallback li { break-inside: avoid; margin: 0 0 1.4em; }
+  #fallback a { color: var(--paper); font-weight: 800; text-decoration: none; border-bottom: 3px solid var(--red); }
+  #fallback p { margin: .2em 0 0; opacity: .75; max-width: 55ch; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="stage" tabindex="0" aria-label="Interactive portfolio of Craig Russell Tiu"></canvas>
+<div id="load"><div class="slash"></div><div class="word">LOADING</div><div class="pct">0%</div></div>
+
+<main id="fallback">
+  <h1>CRAIG RUSSELL <span>TIU</span></h1>
+  <div class="why" id="why">THIS PORTFOLIO IS A GAME DRAWN BY FOWLR, A RUST ENGINE, THROUGH WEBGPU. YOUR BROWSER COULD NOT START IT, SO HERE IS THE PLAIN VERSION.</div>
+  <ul id="list">
+    <li><a href="https://github.com/craigrusselltiu/pseudo-pixel">Pseudo-Pixel</a><p>One drawing in. Animated pixel-art spritesheets out.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/multipapr">Multipapr</a><p>One wallpaper. Every monitor. Lined up.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/dispatch">Dispatch</a><p>A push-to-talk radio that dispatches AI coding agents.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/god-stack">God-Stack</a><p>Skills that make coding agents do better work.</p></li>
+    <li><a href="https://craigrusselltiu.github.io/sydney-parking-map/">Kerb Atlas</a><p>Every parking rule in Greater Sydney, with its source.</p></li>
+    <li><a href="https://craigrusselltiu.github.io/one-more-in-the-chamber/">One More in the Chamber</a><p>A roguelike match-3 shootout in a spaghetti western.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/testament">Testament</a><p>A terminal home for .NET tests.</p></li>
+    <li><a href="https://craigrusselltiu.github.io/ironflow/">Ironflow</a><p>Plan the week's training. See every muscle it hits.</p></li>
+    <li><a href="https://craigrusselltiu.github.io/layer/">Layer</a><p>A warmth-first travel wardrobe.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/hermes">Hermes</a><p>Open a Word document. Instantly.</p></li>
+    <li><a href="https://github.com/craigrusselltiu/windowfull">Windowfull</a><p>All page. Still a window.</p></li>
+    <li><a href="https://craigrusselltiu.github.io/empty-the-chamber/">Empty the Chamber</a><p>Horde survival in a PS1-era western town.</p></li>
+    <li><a href="https://github.com/craigrusselltiu">GitHub /craigrusselltiu</a><p>Everything public lives here.</p></li>
+  </ul>
+</main>
+
+<script type="module">
+  const PAGES = ["", "works", "engine", "profile", "archive", "contact"];
+  const canvas = document.getElementById("stage");
+  const load = document.getElementById("load");
+  const params = new URLSearchParams(location.search);
+  const hashPage = PAGES.indexOf(location.hash.slice(1));
+  const touch = matchMedia("(pointer: coarse)").matches;
+
+  // ------------------------------------------------------------ sound, synthesised
+  let audio = null, muted = false, lastTick = 0;
+  function wake() {
+    if (!audio) { try { audio = new AudioContext(); } catch { return; } }
+    if (audio.state === "suspended") audio.resume();
+  }
+  addEventListener("pointerdown", wake, { capture: true });
+  addEventListener("keydown", wake, { capture: true });
+  function noise(len) {
+    const b = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const s = audio.createBufferSource(); s.buffer = b; return s;
+  }
+  function env(node, t, peak, len) {
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    node.connect(g).connect(audio.destination);
+    return g;
+  }
+  function tone(type, f0, f1, len, peak, at = 0) {
+    const t = audio.currentTime + at, o = audio.createOscillator();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
+    env(o, t, peak, len); o.start(t); o.stop(t + len + 0.02);
+  }
+  function hiss(len, peak, from, to, q = 1) {
+    const t = audio.currentTime, n = noise(len), f = audio.createBiquadFilter();
+    f.type = "bandpass"; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + len);
+    n.connect(f); env(f, t, peak, len); n.start(t);
+  }
+  const SOUNDS = {
+    tick() { const n = performance.now(); if (n - lastTick < 45) return; lastTick = n; tone("square", 1900, 1300, 0.035, 0.04); },
+    select() { tone("square", 660, 660, 0.06, 0.05); tone("square", 990, 990, 0.09, 0.05, 0.05); },
+    slam() { tone("sine", 140, 40, 0.35, 0.5); hiss(0.25, 0.25, 3000, 400, 0.7); },
+    whoosh() { hiss(0.45, 0.22, 300, 4000, 1.2); },
+    rewind() { hiss(0.12, 0.05, 2000, 4000, 4); },
+    shader() { tone("sawtooth", 220, 880, 0.25, 0.05); },
+    mute() { muted = true; },
+    unmute() { muted = false; tone("square", 990, 990, 0.06, 0.05); },
+  };
+  function play(name) {
+    if (name === "mute" || name === "unmute") return SOUNDS[name]();
+    if (muted || !audio || audio.state !== "running") return;
+    (SOUNDS[name] || (() => {}))();
+  }
+
+  // ------------------------------------------------------------ the bridge the game calls
+  let link = "";
+  window.__site = {
+    flags: { skipIntro: params.has("skip") || hashPage > 0 },
+    page: hashPage > 0 ? hashPage : null,
+    touch,
+    frame(l, sounds, hot) {
+      link = l;
+      for (const s of sounds) play(s);
+    },
+    setPage(p) {
+      const h = PAGES[p] ? "#" + PAGES[p] : location.pathname + location.search;
+      history.replaceState(null, "", h);
+    },
+  };
+  // Links open from the gesture itself, so no popup blocker gets in the way.
+  canvas.addEventListener("click", () => { if (link) window.open(link, "_blank", "noopener"); });
+
+  // ------------------------------------------------------------ load, then start
+  function fail(why) {
+    load.classList.add("gone");
+    canvas.style.display = "none";
+    document.getElementById("fallback").classList.add("show");
+    console.warn(why);
+  }
+  try {
+    const { default: init, put_asset, start } = await import("./pkg/portfolio.js");
+    const files = await (await fetch("assets.json")).json();
+    let done = 0;
+    const total = files.length + 1;
+    const step = () => {
+      done++;
+      const p = done / total;
+      load.style.setProperty("--p", p);
+      load.querySelector(".slash").style.setProperty("--p", p);
+      load.querySelector(".pct").textContent = Math.round(p * 100) + "%";
+    };
+    const wasm = init().then(step);
+    const assets = await Promise.all(files.map(async f => {
+      const r = await fetch("assets/" + f);
+      const b = new Uint8Array(await r.arrayBuffer());
+      step();
+      return [f, b];
+    }));
+    await wasm;
+    for (const [f, b] of assets) put_asset(f, b);
+    await start(canvas, touch ? 2 : 2);
+    canvas.classList.add("live");
+    canvas.focus({ preventScroll: true });
+    setTimeout(() => load.classList.add("gone"), 60);
+  } catch (e) {
+    fail(e);
+  }
+</script>
+</body>
+</html>
