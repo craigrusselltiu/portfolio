@@ -11,6 +11,7 @@ thread_local! {
     static LAST_HOVER: Cell<i32> = const { Cell::new(-1) };
     static PRESET_LINE: std::cell::RefCell<(String, String, f32)> = std::cell::RefCell::new((String::from("CYAN"), String::from("let teal = vec3<f32>(0.21, 0.83, 0.80);"), -10.0));
     static INTRO_SEEN: Cell<i32> = const { Cell::new(-1) };
+    static CARD_TILT: std::cell::RefCell<[Vec2; 3]> = const { std::cell::RefCell::new([Vec2::ZERO; 3]) };
 }
 
 fn plate_colors(i: usize, seed: f32) -> (Option<Color>, Color) {
@@ -39,6 +40,7 @@ pub fn ransom(
 ) -> f32 {
     let k = kit();
     let fonts = [k.abril, k.anton, k.archivo, k.dm, k.dmi, k.monob, k.abril, k.anton];
+    let clock = ctx.world.res::<Site>().clock;
     let mut x = 0.0;
     let mut landed = 0;
     for (i, ch) in s.chars().enumerate() {
@@ -61,19 +63,20 @@ pub fn ransom(
         let pop = if appear <= 0.0 { 0.0 } else { 1.0 + (1.0 - ease_out_back(appear)) * 1.6 };
         let center = at + vec2(x + box_size.x * 0.5 + size * 0.06, dy);
         if pop > 0.0 {
+            // Each cutout is a card of its own, tilted in 3D, fluttering, and flipped as it lands.
+            let flip = (1.0 - ease_out_back(appear.min(1.0))) * 2.4;
+            let ph = clock * 1.3 + i as f32 * 0.9 + seed;
+            let yaw = (hash(i as f32 * 6.7 + seed) - 0.5) * 0.9 + ph.sin() * 0.1;
+            let pitch = (hash(i as f32 * 8.3 + seed) - 0.5) * 0.7 + (ph * 0.8).cos() * 0.08 + flip;
+            let p = Persp::new(center, yaw, pitch, rot);
             let (plate, ink) = plate_colors(i, seed);
             if let Some(pc) = plate {
                 let pad = vec2(size * 0.1, size * 0.04);
-                slab_turned(
-                    layers.0,
-                    v.p(center),
-                    (box_size + pad * 2.0) * v.scale * pop,
-                    size * 0.05 * v.scale,
-                    rot * 0.8,
-                    pc,
-                );
+                let b = (box_size + pad * 2.0) * pop;
+                let back = Persp { roll: rot * 0.8, ..p };
+                quad4(layers.0, back.slab(v, Rect::new(-b.x * 0.5, -b.y * 0.5, b.x, b.y), size * 0.05, 0.0), pc);
             }
-            text(ctx, v, center, t.color(ink).anchor(0.5, 0.5).rot(rot).scale(pop), &letter);
+            pglyph(ctx, v, &p, Vec3::ZERO, &t.color(ink).scale(pop), &letter);
         }
         x += box_size.x + size * 0.16;
     }
@@ -99,15 +102,16 @@ pub fn button(ctx: &mut Ctx, f: &Frame, r: Rect, label: &str, size: f32, active:
     let jig = if hot { (f.t * 40.0).sin() * 1.5 } else { 0.0 };
     let back = if active || hot { RED } else { PAPER };
     let fore = if active || hot { PAPER } else { INK };
-    slab(layers.0, v.r(Rect::new(r.x + 6.0, r.y + 6.0, r.w, r.h)), lean * v.scale, INK);
-    slab(layers.0, v.r(Rect::new(r.x + jig, r.y, r.w, r.h)), lean * v.scale, back);
-    text(
-        ctx,
-        v,
-        vec2(r.x + r.w * 0.5 + jig, r.y + r.h * 0.5),
-        Txt::new(layers.1, k.anton, size, fore).anchor(0.5, 0.5),
-        label,
-    );
+    // A card that tilts toward the pointer while it is over it, its shadow plate set back in depth.
+    let c = r.center();
+    let d = if hot { ((f.pointer - c) / (r.size() * 0.5)).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)) } else { Vec2::ZERO };
+    let mut p = Persp::new(c, -d.x * 0.32, d.y * 0.45, 0.0);
+    p.focal = 900.0;
+    let local = Rect::new(-r.w * 0.5 + jig, -r.h * 0.5, r.w, r.h);
+    quad4(layers.0, p.slab(v, Rect::new(local.x + 6.0, local.y + 6.0, r.w, r.h), lean, 18.0), INK);
+    quad4(layers.0, p.slab(v, local, lean, if hot { -14.0 } else { 0.0 }), back);
+    let label_z = if hot { -14.0 } else { 0.0 };
+    ptext(ctx, v, &p, vec3(jig, 0.0, label_z), Txt::new(layers.1, k.anton, size, fore).anchor(0.5, 0.5), label, Vec3::ZERO, 0, INK);
     if hot {
         if let Some(url) = link {
             hover_link(url);
@@ -215,6 +219,9 @@ struct WordLayout {
     rot: f32,
     font: Font,
     tag: &'static str,
+    /// How far the word leans into the page at rest.
+    yaw: f32,
+    pitch: f32,
 }
 
 fn word_layouts(v: &View, k: &Kit) -> [WordLayout; 5] {
@@ -223,19 +230,19 @@ fn word_layouts(v: &View, k: &Kit) -> [WordLayout; 5] {
         let vis = v.vis();
         let top = vis.y + 760.0;
         [
-            WordLayout { pos: vec2(70.0, top), size: 190.0, rot: -0.12, font: k.abril, tag: tags[0] },
-            WordLayout { pos: vec2(110.0, top + 200.0), size: 165.0, rot: -0.16, font: k.dm, tag: tags[1] },
-            WordLayout { pos: vec2(150.0, top + 370.0), size: 145.0, rot: -0.2, font: k.abril, tag: tags[2] },
-            WordLayout { pos: vec2(190.0, top + 520.0), size: 120.0, rot: -0.25, font: k.dmi, tag: tags[3] },
-            WordLayout { pos: vec2(230.0, top + 650.0), size: 104.0, rot: -0.3, font: k.abril, tag: tags[4] },
+            WordLayout { pos: vec2(70.0, top), size: 190.0, rot: -0.12, font: k.abril, tag: tags[0], yaw: 0.5, pitch: 0.16 },
+            WordLayout { pos: vec2(110.0, top + 200.0), size: 165.0, rot: -0.16, font: k.dm, tag: tags[1], yaw: -0.4, pitch: -0.14 },
+            WordLayout { pos: vec2(150.0, top + 370.0), size: 145.0, rot: -0.2, font: k.abril, tag: tags[2], yaw: 0.55, pitch: 0.18 },
+            WordLayout { pos: vec2(190.0, top + 520.0), size: 120.0, rot: -0.25, font: k.dmi, tag: tags[3], yaw: -0.34, pitch: -0.12 },
+            WordLayout { pos: vec2(230.0, top + 650.0), size: 104.0, rot: -0.3, font: k.abril, tag: tags[4], yaw: 0.5, pitch: 0.14 },
         ]
     } else {
         [
-            WordLayout { pos: vec2(70.0, 250.0), size: 215.0, rot: -0.13, font: k.abril, tag: tags[0] },
-            WordLayout { pos: vec2(190.0, 450.0), size: 172.0, rot: -0.15, font: k.dm, tag: tags[1] },
-            WordLayout { pos: vec2(300.0, 615.0), size: 142.0, rot: -0.17, font: k.abril, tag: tags[2] },
-            WordLayout { pos: vec2(400.0, 752.0), size: 116.0, rot: -0.19, font: k.dmi, tag: tags[3] },
-            WordLayout { pos: vec2(490.0, 868.0), size: 96.0, rot: -0.21, font: k.abril, tag: tags[4] },
+            WordLayout { pos: vec2(70.0, 250.0), size: 215.0, rot: -0.13, font: k.abril, tag: tags[0], yaw: 0.5, pitch: 0.16 },
+            WordLayout { pos: vec2(190.0, 450.0), size: 172.0, rot: -0.15, font: k.dm, tag: tags[1], yaw: -0.4, pitch: -0.14 },
+            WordLayout { pos: vec2(300.0, 615.0), size: 142.0, rot: -0.17, font: k.abril, tag: tags[2], yaw: 0.55, pitch: 0.18 },
+            WordLayout { pos: vec2(400.0, 752.0), size: 116.0, rot: -0.19, font: k.dmi, tag: tags[3], yaw: -0.34, pitch: -0.12 },
+            WordLayout { pos: vec2(490.0, 868.0), size: 96.0, rot: -0.21, font: k.abril, tag: tags[4], yaw: 0.5, pitch: 0.14 },
         ]
     }
 }
@@ -321,14 +328,28 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
     words.sort_by_key(|(_, w)| w.index);
     let mut hovered = -1;
     let mut boxes = Vec::new();
+    // Each word is a card in 3D: it leans back into the page, flips in edge-on, swings round
+    // to face you when chosen, and the whole stack tilts toward the pointer.
+    let tilt_ptr = vec2(ptr_x, ptr_y);
+    let persp_of = |w: &Word, l: &WordLayout, rot: f32, t: f32| -> Persp {
+        let i = w.index as f32;
+        let enter = ease_out_expo((e - 0.15 - i * 0.07) / 0.5);
+        let fly = (1.0 - enter) * 1400.0;
+        let sway = vec2(0.0, (t * 1.1 + i * 1.7).sin() * 5.0 * (1.0 - w.hover));
+        let at = l.pos + rotate(vec2(fly, 0.0), rot) + sway;
+        let rest = l.yaw + (t * 0.7 + i * 2.1).sin() * 0.05;
+        let yaw = rest * (1.0 - w.hover) + w.pop * 0.35 + (1.0 - enter) * 1.25;
+        let pitch = l.pitch * (1.0 - w.hover) + (t * 0.9 + i).cos() * 0.03;
+        Persp::new(at, yaw, pitch, rot).toward(tilt_ptr, vec2(960.0, 540.0), 960.0, 0.22)
+    };
     for (_, w) in &words {
         let l = &layouts[w.index as usize];
         let size = l.size * w.scale.max(0.1);
         let t = Txt::new(TEXT, l.font, size, PAPER);
         let sz = text_size(ctx, v, &t, &w.label);
         let rot = l.rot + w.tilt;
-        let local = gfx::local(f.pointer, l.pos, rot);
-        let inside = f.present && ready && local.x > -20.0 && local.x < sz.x + 20.0 && local.y.abs() < sz.y * 0.42;
+        let p = persp_of(w, l, rot, f.t);
+        let inside = f.present && ready && p.hit(Rect::new(-20.0, -sz.y * 0.42, sz.x + 40.0, sz.y * 0.84), f.pointer);
         if inside {
             hovered = w.index as i32;
         }
@@ -367,59 +388,52 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
             wm.pop = pop;
             wm.pop_v = pop_v;
         }
-        // Entrance: each word whips in from the right, one after another.
+        // Entrance: each word whips in from the right, edge-on, one after another.
         let enter = ease_out_expo((e - 0.15 - w.index as f32 * 0.07) / 0.5);
         if enter <= 0.0 {
             continue;
         }
-        let fly = (1.0 - enter) * 1400.0;
-        // At rest the words breathe, each on its own beat.
-        let sway = vec2(0.0, (f.t * 1.1 + w.index as f32 * 1.7).sin() * 5.0 * (1.0 - hover));
-        let pos = l.pos + rotate(vec2(fly, 0.0), rot) + sway;
+        let mut live = w.clone();
+        (live.hover, live.pop) = (hover, pop);
+        let p = persp_of(&live, l, rot, f.t);
+        let pos = p.at;
         let scale = 1.0 + hover * 0.1 + pop * 0.08;
         let dir = rotate(vec2(1.0, 0.0), rot);
-        let nrm = vec2(-dir.y, dir.x);
-        // The red slash behind the chosen word, with a black wedge for weight.
+        // The red slash behind the chosen word, with a black wedge for weight, on its plane.
         if hover > 0.01 {
-            let center = pos + dir * sz.x * 0.5 * scale;
+            let cx = sz.x * 0.5 * scale;
             let grow = ease_out_back(hover);
-            slab_turned(
-                SHAPE,
-                v.p(center + nrm * size * 0.06),
-                vec2(sz.x * 1.18 * grow + 60.0, size * 0.72) * v.scale * scale,
-                size * 0.18 * v.scale,
-                rot,
-                RED,
-            );
+            let (sw, sh) = (sz.x * 1.18 * grow + 60.0, size * 0.72 * scale);
+            quad4(SHAPE, p.slab(v, Rect::new(cx - sw * 0.5, size * 0.06 - sh * 0.5, sw, sh), size * 0.18, 30.0), RED);
             let wedge = [
-                center - dir * sz.x * 0.75 * grow + nrm * size * 0.5,
-                center + dir * sz.x * 0.62 * grow + nrm * size * 0.32,
-                center + dir * sz.x * 0.7 * grow + nrm * size * 0.52,
+                vec3(cx - sz.x * 0.75 * grow, size * 0.5, 40.0),
+                vec3(cx + sz.x * 0.62 * grow, size * 0.32, 40.0),
+                vec3(cx + sz.x * 0.7 * grow, size * 0.52, 40.0),
             ];
-            poly(SHAPE, &wedge.map(|p| v.p(p)), INK);
+            poly(SHAPE, &wedge.map(|q| v.p(p.project3(q))), INK);
             // The tag beneath it.
-            let tag_at = pos + dir * sz.x * 0.62 * scale + nrm * size * 0.86;
-            let tt = Txt::new(OVERTEXT, k.anton, if v.portrait { 40.0 } else { 30.0 }, PAPER).anchor(0.5, 0.5).rot(rot);
-            let tsz = text_size(ctx, v, &tt, l.tag);
-            slab_turned(OVER, v.p(tag_at), (tsz + vec2(36.0, 10.0)) * v.scale * grow, 8.0 * v.scale, rot, INK);
-            text(ctx, v, tag_at, tt.scale(grow), l.tag);
+            let tag_at = vec2(sz.x * 0.62 * scale, size * 0.86);
+            let tt = Txt::new(OVERTEXT, k.anton, if v.portrait { 40.0 } else { 30.0 }, PAPER).anchor(0.5, 0.5).scale(grow);
+            let tsz = text_size(ctx, v, &tt, l.tag) * grow;
+            quad4(OVER, p.slab(v, Rect::new(tag_at.x - tsz.x * 0.5 - 18.0, tag_at.y - tsz.y * 0.5 - 5.0, tsz.x + 36.0, tsz.y + 10.0), 8.0, -10.0), INK);
+            ptext(ctx, v, &p, tag_at.extend(-10.0), tt, l.tag, Vec3::ZERO, 0, INK);
         }
         let color = PAPER.lerp(INK, hover);
-        // A hard shadow, then the word itself, letter by letter so it can ripple.
-        let chars: Vec<char> = w.label.chars().collect();
-        let mut prefix = String::new();
-        for (i, ch) in chars.iter().enumerate() {
-            let x0 = if prefix.is_empty() { 0.0 } else { text_size(ctx, v, &Txt::new(TEXT, l.font, size, PAPER), &prefix).x };
-            prefix.push(*ch);
+        // Solid block letters: an extruded body, then the face, letter by letter so it ripples.
+        let base = Txt::new(TEXT, l.font, size, color);
+        let (ls, _) = letters(ctx, v, &base, &w.label);
+        let deep = if hover > 0.5 { DEEP } else { Color::hex(0x2a2a33) };
+        let depth = vec3(size * 0.012, size * 0.016, size * 0.05);
+        let steps = 7;
+        for (i, (letter, x, _)) in ls.iter().enumerate() {
             let wave = (pop * 3.0 - i as f32 * 0.25).sin().max(0.0) * pop.abs().min(1.0);
-            let lift = nrm * (-wave * size * 0.12);
-            let at = pos + dir * x0 * scale + lift;
-            let letter = ch.to_string();
-            let base = Txt::new(TEXT, l.font, size, color).anchor(0.0, 0.5).rot(rot).scale(scale * (1.0 + wave * 0.12));
-            if hover < 0.5 {
-                text(ctx, v, at + vec2(7.0, 8.0), base.color(INK.alpha(0.55)).z(-1.0), &letter);
+            let c = vec3(x * scale, -wave * size * 0.12, -wave * size * 0.4);
+            let face = base.scale(scale * (1.0 + wave * 0.12)).z(2.0);
+            for s in (1..=steps).rev() {
+                let shade = deep.lerp(INK, 0.6 * s as f32 / steps as f32).alpha(deep.a);
+                pglyph(ctx, v, &p, c + depth * s as f32, &face.color(shade).z(-1.0), letter);
             }
-            text(ctx, v, at, base.z(2.0), &letter);
+            pglyph(ctx, v, &p, c, &face, letter);
         }
         if on && ready {
             clickable();
@@ -476,10 +490,12 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
         for (i, (label, value)) in [("PROJECTS", format!("{}", (34.0 * count) as u32)), ("FIRST GAME", format!("AGE {}", (12.0 * count) as u32))].iter().enumerate() {
             let enter = ease_out_expo((e - 0.3 - i as f32 * 0.1) / 0.5);
             let r = Rect::new(1290.0 + i as f32 * 60.0 + (1.0 - enter) * 700.0, 925.0 + i as f32 * 74.0, 560.0 - i as f32 * 40.0, 62.0);
-            slab(SHAPE, v.r(Rect::new(r.x - 14.0, r.y + 8.0, r.w, r.h)), 16.0, INK);
-            slab(SHAPE, v.r(r), 16.0, PAPER);
-            text(ctx, v, vec2(r.x + 30.0, r.y + r.h * 0.5), Txt::new(TEXT, k.anton, 22.0, INK).anchor(0.0, 0.5), label);
-            text(ctx, v, vec2(r.x + 250.0, r.y + r.h * 0.5), Txt::new(TEXT, k.abril, 40.0, INK).anchor(0.0, 0.5), value);
+            // Status plates on a plane that recedes to the right, like a stats screen.
+            let p = Persp::new(vec2(r.x, r.y + r.h * 0.5), 0.36 + (1.0 - enter) * 1.2, -0.12, 0.0).toward(vec2(ptr_x, ptr_y), vec2(960.0, 540.0), 960.0, 0.1);
+            quad4(SHAPE, p.slab(v, Rect::new(-14.0, -r.h * 0.5 + 8.0, r.w, r.h), 16.0, 24.0), INK);
+            quad4(SHAPE, p.slab(v, Rect::new(0.0, -r.h * 0.5, r.w, r.h), 16.0, 0.0), PAPER);
+            ptext(ctx, v, &p, vec3(30.0, 0.0, 0.0), Txt::new(TEXT, k.anton, 22.0, INK).anchor(0.0, 0.5), label, Vec3::ZERO, 0, INK);
+            ptext(ctx, v, &p, vec3(250.0, 0.0, 0.0), Txt::new(TEXT, k.abril, 40.0, INK).anchor(0.0, 0.5), value, Vec3::ZERO, 0, INK);
         }
     }
     // Key hints.
@@ -515,16 +531,22 @@ pub fn header(ctx: &mut Ctx, f: &Frame, title: &str, sub: &str) -> f32 {
     let vis = v.vis();
     let e = f.e;
     let enter = ease_out_expo((e - 0.2) / 0.5);
-    let (at, size) = if v.portrait { (vec2(50.0, vis.y + 150.0), 150.0) } else { (vec2(64.0, 120.0), 140.0) };
+    let (at, size) = if v.portrait { (vec2(50.0, vis.y + 250.0), 150.0) } else { (vec2(64.0, 120.0), 140.0) };
     let scroll = if v.portrait { ctx.world.res::<Site>().scroll } else { 0.0 };
     let at = at + vec2((1.0 - enter) * -600.0, -scroll);
-    let t = Txt::new(TEXT, k.abril, size, PAPER).anchor(0.0, 0.5).rot(-0.05).shear(-0.12);
-    text(ctx, v, at + vec2(9.0, 9.0), t.color(RED).z(-1.0), title);
-    let w = text(ctx, v, at, t, title);
-    let st = Txt::new(TEXT, k.monob, if v.portrait { 26.0 } else { 18.0 }, CYAN).anchor(0.0, 0.5).rot(-0.05);
-    let _ = w;
-    text(ctx, v, at + vec2(12.0, size * 0.6), st, sub);
-    if v.portrait { vis.y + 280.0 } else { 0.0 }
+    // The title swings in edge-on and settles leaning back into the page, a solid red-backed
+    // block that turns a little toward the pointer.
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
+    };
+    let yaw = 0.38 + (1.0 - enter) * 1.3 + (f.t * 0.6).sin() * 0.04;
+    let p = Persp::new(at, yaw, 0.1, -0.05).toward(ptr, vec2(960.0, 540.0), 960.0, 0.14);
+    let t = Txt::new(TEXT, k.abril, size, PAPER).anchor(0.0, 0.5).shear(-0.12);
+    ptext(ctx, v, &p, Vec3::ZERO, t, title, vec3(size * 0.01, size * 0.012, size * 0.045), 8, RED);
+    let st = Txt::new(TEXT, k.monob, if v.portrait { 26.0 } else { 18.0 }, CYAN).anchor(0.0, 0.5);
+    ptext(ctx, v, &p, vec3(12.0, size * 0.6, 0.0), st, sub, Vec3::ZERO, 0, INK);
+    if v.portrait { vis.y + 380.0 } else { 0.0 }
 }
 
 pub fn works(ctx: &mut Ctx, f: &Frame) {
@@ -555,30 +577,44 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
         (56.0, 260.0, 60.0, 660.0)
     };
     let mut over = None;
+    // The list is one plane leaning back to the right; the chosen row lifts off it toward you.
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
+    };
+    let lp = if v.portrait {
+        Persp::new(vec2(x0, y0), 0.1, 0.0, 0.0)
+    } else {
+        Persp::new(vec2(x0, y0), 0.3 + (f.t * 0.5).sin() * 0.02, -0.05, 0.0).toward(ptr, vec2(960.0, 540.0), 960.0, 0.08)
+    };
     for (i, p) in projects.iter().enumerate() {
         let enter = ease_out_expo((e - 0.15 - i as f32 * 0.035) / 0.45);
         let sel = i as i32 == work;
         let drift = if v.portrait { 0.0 } else { i as f32 * 7.0 };
-        let r = Rect::new(x0 + drift + (1.0 - enter) * -800.0, y0 + i as f32 * row_h, row_w, row_h - 10.0);
-        let hot = f.present && r.contains(f.pointer);
+        let r = Rect::new(drift + (1.0 - enter) * -800.0, i as f32 * row_h, row_w, row_h - 10.0);
+        let hot = f.present && lp.hit(r, f.pointer);
         if hot {
             over = Some(i as i32);
             clickable();
         }
         let push = if sel { 34.0 } else { 0.0 };
+        let z = if sel { -60.0 } else if hot { -20.0 } else { 0.0 };
         let rr = Rect::new(r.x + push, r.y, r.w, r.h);
         if sel {
-            slab(SHAPE, v.r(Rect::new(rr.x + 10.0, rr.y + 7.0, rr.w + 40.0, rr.h)), 14.0, RED);
-            slab(SHAPE, v.r(Rect::new(rr.x, rr.y, rr.w + 40.0, rr.h)), 14.0, PAPER);
-            poly(SHAPE, &[v.p(vec2(rr.x - 34.0, rr.y + rr.h * 0.5)), v.p(vec2(rr.x - 6.0, rr.y + 4.0)), v.p(vec2(rr.x - 6.0, rr.y + rr.h - 4.0))], RED);
+            quad4(SHAPE, lp.slab(v, Rect::new(rr.x + 10.0, rr.y + 7.0, rr.w + 40.0, rr.h), 14.0, z + 30.0), RED);
+            quad4(SHAPE, lp.slab(v, Rect::new(rr.x, rr.y, rr.w + 40.0, rr.h), 14.0, z), PAPER);
+            let tip = [vec3(rr.x - 34.0, rr.y + rr.h * 0.5, z), vec3(rr.x - 6.0, rr.y + 4.0, z), vec3(rr.x - 6.0, rr.y + rr.h - 4.0, z)];
+            poly(SHAPE, &tip.map(|q| v.p(lp.project3(q))), RED);
         } else {
-            slab(SHAPE, v.r(rr), 14.0, INK.alpha(0.78));
+            quad4(SHAPE, lp.slab(v, rr, 14.0, z), INK.alpha(0.78));
         }
         let fs = if v.portrait { 42.0 } else { 30.0 };
         let fg = if sel { INK } else if hot { RED } else { PAPER };
-        text(ctx, v, vec2(rr.x + 24.0, rr.y + rr.h * 0.5), Txt::new(TEXT, k.abril, fs, if sel { RED } else { RED.alpha(0.9) }).anchor(0.0, 0.5), &format!("{:02}", i + 1));
-        text(ctx, v, vec2(rr.x + 24.0 + fs * 1.7, rr.y + rr.h * 0.52), Txt::new(TEXT, k.anton, fs, fg).anchor(0.0, 0.5), p.name);
-        text(ctx, v, vec2(rr.x + rr.w + if sel { 20.0 } else { -16.0 }, rr.y + rr.h * 0.5), Txt::new(TEXT, k.mono, fs * 0.45, if sel { INK } else { PAPER.alpha(0.55) }).anchor(1.0, 0.5), p.kind);
+        let cy = rr.y + rr.h * 0.5;
+        ptext(ctx, v, &lp, vec3(rr.x + 24.0, cy, z), Txt::new(TEXT, k.abril, fs, if sel { RED } else { RED.alpha(0.9) }).anchor(0.0, 0.5), &format!("{:02}", i + 1), Vec3::ZERO, 0, INK);
+        ptext(ctx, v, &lp, vec3(rr.x + 24.0 + fs * 1.7, rr.y + rr.h * 0.52, z), Txt::new(TEXT, k.anton, fs, fg).anchor(0.0, 0.5), p.name, Vec3::ZERO, 0, INK);
+        let kx = rr.x + rr.w + if sel { 20.0 } else { -16.0 };
+        ptext(ctx, v, &lp, vec3(kx, cy, z), Txt::new(TEXT, k.mono, fs * 0.45, if sel { INK } else { PAPER.alpha(0.55) }).anchor(1.0, 0.5), p.kind, Vec3::ZERO, 0, INK);
     }
     let mut jump = false;
     if let Some(i) = over {
@@ -613,8 +649,10 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
     let fit = (dw / nsz.x).min(1.0);
     let nt = nt.scale(fit);
     let name_at = vec2(dx + (1.0 - slide) * 120.0, y);
-    text(ctx, v, name_at + vec2(6.0, 6.0), nt.color(RED).z(-1.0), p.name);
-    text(ctx, v, name_at, nt, p.name);
+    // The name swings round like a turned card each time the project changes.
+    let swing = (1.0 - ease_out_back((ce / 0.45).min(1.0))) * 1.4;
+    let np = Persp::new(name_at + vec2(0.0, nsz.y * fit * 0.5), 0.22 + swing + (f.t * 0.8).sin() * 0.03, 0.06, -0.02);
+    ptext(ctx, v, &np, Vec3::ZERO, nt.anchor(0.0, 0.5), p.name, vec3(0.8, 1.0, 3.5), 7, RED);
     y += nsz.y * fit + 4.0;
     let tagt = Txt::new(TEXT, k.dmi, if v.portrait { 40.0 } else { 31.0 }, CYAN);
     text(ctx, v, vec2(dx + 4.0, y), tagt, p.tag);
@@ -820,17 +858,34 @@ pub fn engine(ctx: &mut Ctx, f: &Frame) {
             cy += card_h + 24.0;
             continue;
         }
-        let r = Rect::new(cx + (1.0 - ce) * 500.0, cy, cw, card_h);
-        slab(SHAPE, v.r(Rect::new(r.x + 16.0, r.y + 14.0, r.w, r.h)), 24.0 * v.scale, RED);
-        slab(SHAPE, v.r(r), 24.0 * v.scale, INK.alpha(0.94));
-        outline(SHAPE, &slab_points(v, r, 24.0), 2.0 * v.scale, PAPER.alpha(0.9));
+        // Each card is a panel in 3D: it swings in, leans back, and turns toward the pointer
+        // while it is over it. Its controls ride on the plane.
+        let r0 = Rect::new(cx + (1.0 - ce) * 500.0, cy, cw, card_h);
+        let hot_card = f.present && r0.contains(f.pointer);
+        let lean_in = CARD_TILT.with(|t| {
+            let mut t = t.borrow_mut();
+            let goal = if hot_card { ((f.pointer - r0.center()) / (r0.size() * 0.5)).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)) } else { Vec2::ZERO };
+            t[i] = t[i] + (goal - t[i]) * (1.0 - (-10.0 * f.dt).exp());
+            t[i]
+        });
+        let mut p = Persp::new(r0.center(), if v.portrait { 0.06 } else { 0.14 } + (1.0 - ce) * 0.9 - lean_in.x * 0.12, 0.03 + lean_in.y * 0.1, 0.0);
+        p.focal = 1800.0;
+        let r = Rect::new(-cw * 0.5, -card_h * 0.5, cw, card_h);
+        let on = |q: Vec2| p.project(q);
+        quad4(SHAPE, p.slab(v, Rect::new(r.x + 16.0, r.y + 14.0, r.w, r.h), 24.0, 30.0), RED);
+        let face = p.slab(v, r, 24.0, 0.0);
+        quad4(SHAPE, face, INK.alpha(0.94));
+        outline(SHAPE, &face, 2.0 * v.scale, PAPER.alpha(0.9));
         let num = Txt::new(TEXT, k.abril, if v.portrait { 90.0 } else { 74.0 }, RED.alpha(0.9)).anchor(1.0, 0.0);
-        text(ctx, v, vec2(r.x + r.w - 30.0, r.y + 8.0), num, &format!("0{}", i + 1));
+        ptext(ctx, v, &p, vec3(r.x + r.w - 30.0, r.y + 8.0, -6.0), num, &format!("0{}", i + 1), vec3(0.8, 1.0, 3.0), 5, DEEP);
         let tt = Txt::new(TEXT, k.anton, if v.portrait { 54.0 } else { 44.0 }, PAPER);
-        text(ctx, v, vec2(r.x + 40.0, r.y + 22.0), tt, title);
+        ptext(ctx, v, &p, vec3(r.x + 40.0, r.y + 22.0, 0.0), tt, title, Vec3::ZERO, 0, INK);
         let dt = Txt::new(TEXT, k.body, if v.portrait { 28.0 } else { 21.0 }, PAPER.alpha(0.82));
-        paragraph(ctx, v, vec2(r.x + 40.0, r.y + if v.portrait { 100.0 } else { 82.0 }), r.w - 190.0, dt, desc, 1.25);
+        pparagraph(ctx, v, &p, vec3(r.x + 40.0, r.y + if v.portrait { 100.0 } else { 82.0 }, 0.0), r.w - 190.0, dt, desc, 1.25);
         let bh = if v.portrait { 70.0 } else { 46.0 };
+        // Controls are laid out flat from where the card's corner lands.
+        let corner = on(vec2(-cw * 0.5, -card_h * 0.5));
+        let r = Rect::new(corner.x, corner.y, cw, card_h);
         let by = r.y + r.h - bh - 22.0;
         let bs = if v.portrait { 32.0 } else { 24.0 };
         match i {
@@ -906,7 +961,7 @@ pub fn profile(ctx: &mut Ctx, f: &Frame) {
     let (pr, rx, ry, rw) = if v.portrait {
         (Rect::new(40.0, vis.y + 120.0 + off, 1000.0, 1000.0), 50.0, vis.y + 1150.0 + off, 980.0)
     } else {
-        (Rect::new(-20.0, 90.0, 960.0, 960.0), 930.0, 70.0, 930.0)
+        (Rect::new(-20.0, 90.0, 960.0, 960.0), 930.0, 140.0, 930.0)
     };
     let reveal = ease_out_cubic((e - 0.1) / 0.8);
     let mut m = Material::new(k.portrait);
@@ -1051,16 +1106,25 @@ pub fn contact(ctx: &mut Ctx, f: &Frame) {
         [("LET'S MAKE", 140.0, -0.07, k.abril), ("SOMETHING", 160.0, -0.09, k.dm), ("UNREASONABLE.", 132.0, -0.11, k.abril)]
     };
     let mut y = if v.portrait { vis.y + 300.0 } else { 200.0 };
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
+    };
+    // Three solid lines, each leaning its own way in 3D, flipping in as they arrive.
+    let yaws = if v.portrait { [0.3, -0.22, 0.3] } else { [0.34, -0.3, 0.36] };
     for (i, (s, size, rot, font)) in lines.iter().enumerate() {
         let le = ease_out_expo((e - 0.15 - i as f32 * 0.12) / 0.5);
         let x = (if v.portrait { 50.0 } else { 90.0 } + i as f32 * 60.0) + (1.0 - le) * 1500.0;
-        let t = Txt::new(TEXT, *font, *size, if i == 2 { INK } else { PAPER }).anchor(0.0, 0.5).rot(*rot);
+        let yaw = yaws[i] + (1.0 - le) * 1.3 + (f.t * 0.7 + i as f32 * 2.0).sin() * 0.04;
+        let p = Persp::new(vec2(x, y), yaw, 0.08 * (i as f32 - 1.0), *rot).toward(ptr, vec2(960.0, 540.0), 960.0, 0.12);
+        let t = Txt::new(TEXT, *font, *size, if i == 2 { INK } else { PAPER }).anchor(0.0, 0.5);
         if i == 2 {
             let w = text_size(ctx, v, &t, s);
-            slab_turned(SHAPE, v.p(vec2(x, y) + rotate(vec2(w.x * 0.5, 0.0), *rot)), vec2(w.x + 80.0, size * 0.8) * v.scale, 30.0 * v.scale, *rot, RED);
+            quad4(SHAPE, p.slab(v, Rect::new(-40.0, -size * 0.4, w.x + 80.0, size * 0.8), 30.0, 20.0), RED);
+            quad4(SHAPE, p.slab(v, Rect::new(-10.0, size * 0.32, w.x + 40.0, size * 0.16), 30.0, 40.0), INK);
         }
-        text(ctx, v, vec2(x, y) + vec2(8.0, 8.0), t.color(INK.alpha(0.5)).z(-1.0), s);
-        text(ctx, v, vec2(x, y), t, s);
+        let deep = if i == 2 { DEEP } else { INK.alpha(0.8) };
+        ptext(ctx, v, &p, Vec3::ZERO, t, s, vec3(size * 0.012, size * 0.014, size * 0.05), 7, deep);
         y += size * 1.08;
     }
     // The big link, then the live projects beside it.

@@ -1007,11 +1007,17 @@ pub fn update(ctx: &mut Ctx) {
 fn player_input(ctx: &mut Ctx, f: &Frame, t: f32) {
     let v = f.view;
     let vis = v.vis();
-    // `?bot` plays by itself, for testing: it strikes the oldest mark ten times a second.
+    // `?bot` plays by itself, for testing: it strikes the oldest mark ten times a second, and
+    // with the all-out meter full it fires it at the next mark.
     let mut f = Frame { ..*f };
     if web_flag("bot") {
         let clock = ctx.world.res::<Site>().clock;
-        if let Some((_, m)) = marks(ctx).first() {
+        let full = ctx.world.res::<Loop>().meter >= 1.0;
+        if full && !marks(ctx).is_empty() && ctx.world.res::<Loop>().phase == RUNNING {
+            start_allout(ctx);
+            return;
+        }
+        if let Some((_, m)) = marks(ctx).first().filter(|_| !full) {
             f.pointer = mark_pos(m, vis, t);
             f.present = true;
             f.pressed = clock - BOT_AT.with(|b| b.get()) > 0.1;
@@ -1604,9 +1610,14 @@ fn draw_pops(ctx: &mut Ctx, v: &View) {
         let font = if plate.is_some() { k.abril } else { k.archivo };
         let t = Txt::new(TOPTEXT, font, size, color).anchor(0.5, 0.5).rot(rot).scale(sc);
         if let Some(pc) = plate {
-            let sz = text_size(ctx, v, &t, &s);
-            slab_turned(TOP, v.p(at + vec2(8.0, 8.0)), (sz + vec2(size * 0.5, size * 0.1)) * v.scale * sc, size * 0.15 * v.scale, rot, INK);
-            slab_turned(TOP, v.p(at), (sz + vec2(size * 0.5, size * 0.1)) * v.scale * sc, size * 0.15 * v.scale, rot, pc);
+            // Plated callouts are cards that flip open toward you and fold away as they go.
+            let side = if hash(at.x * 0.37 + at.y) > 0.5 { 1.0 } else { -1.0 };
+            let p = Persp::new(at, side * (0.3 + (1.0 - sc) * 1.1), -0.12, rot);
+            let b = (text_size(ctx, v, &t, &s) + vec2(size * 0.5, size * 0.1)) * sc;
+            quad4(TOP, p.slab(v, Rect::new(-b.x * 0.5 + 8.0, -b.y * 0.5 + 8.0, b.x, b.y), size * 0.15, 20.0), INK);
+            quad4(TOP, p.slab(v, Rect::new(-b.x * 0.5, -b.y * 0.5, b.x, b.y), size * 0.15, 0.0), pc);
+            ptext(ctx, v, &p, vec3(0.0, 0.0, -6.0), t.rot(0.0), &s, vec3(size * 0.01, size * 0.012, size * 0.04), 5, INK);
+            continue;
         } else {
             text(ctx, v, at + vec2(4.0, 5.0), t.color(INK), &s);
         }
@@ -1786,17 +1797,18 @@ fn combo_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let rot = -0.12;
     let n = l.combo.to_string();
     let size = 150.0 + (l.combo.min(100) as f32) * 0.8;
-    let t = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(1.0, 0.5).rot(rot).shear(-0.15).scale(0.85 + 0.15 * kick);
+    let t = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(1.0, 0.5).shear(-0.15).scale(0.85 + 0.15 * kick);
     let jit = vec2((f.t * 60.0).sin(), (f.t * 47.0).cos()) * (l.combo.min(60) as f32 * 0.08);
-    text(ctx, v, at + vec2(10.0, 10.0) + jit, t.color(RED), &n);
-    text(ctx, v, at + jit, t, &n);
-    let ht = Txt::new(TOPTEXT, k.anton, 40.0, INK).anchor(1.0, 0.5).rot(rot);
+    // The count is a card swung out from the screen's edge, flicked round by every hit.
+    let mut p = Persp::new(at + jit, 0.42 + (1.0 - kick) * 0.9, -0.1 - (1.0 - kick) * 0.3, rot);
+    p.focal = 1100.0;
+    ptext(ctx, v, &p, Vec3::ZERO, t, &n, vec3(size * 0.01, size * 0.012, size * 0.05), 8, RED);
+    let ht = Txt::new(TOPTEXT, k.anton, 40.0, INK).anchor(1.0, 0.5);
     let sz = text_size(ctx, v, &ht, "HIT COMBO");
-    let hc = at + rotate(vec2(-sz.x * 0.5 - 6.0, size * 0.55), rot);
-    slab_turned(TOP, v.p(hc), (sz + vec2(28.0, 8.0)) * v.scale, 8.0 * v.scale, rot, GOLD);
-    text(ctx, v, at + rotate(vec2(-6.0, size * 0.55), rot), ht, "HIT COMBO");
-    let mt = Txt::new(TOPTEXT, k.monob, 22.0, GOLD).anchor(1.0, 0.5).rot(rot);
-    text(ctx, v, at + rotate(vec2(-6.0, size * 0.55 + 46.0), rot), mt, &format!("x{:.2} INK", combo_mult(l.combo)));
+    quad4(TOP, p.slab(v, Rect::new(-sz.x - 20.0, size * 0.55 - sz.y * 0.5 - 4.0, sz.x + 28.0, sz.y + 8.0), 8.0, -10.0), GOLD);
+    ptext(ctx, v, &p, vec3(-6.0, size * 0.55, -10.0), ht, "HIT COMBO", Vec3::ZERO, 0, INK);
+    let mt = Txt::new(TOPTEXT, k.monob, 22.0, GOLD).anchor(1.0, 0.5);
+    ptext(ctx, v, &p, vec3(-6.0, size * 0.55 + 46.0, 0.0), mt, &format!("x{:.2} INK", combo_mult(l.combo)), Vec3::ZERO, 0, INK);
     // The window left before it breaks.
     let wr = at + rotate(vec2(-200.0, size * 0.55 + 80.0), rot);
     let w = 200.0 * fresh;
@@ -1813,18 +1825,20 @@ fn day_banner(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let c = vis.center() + vec2(out * vis.w * 1.2, 0.0);
     let rot = -0.08;
     let band_h = if v.portrait { 300.0 } else { 260.0 };
-    slab_turned(TOP, v.p(c + vec2(0.0, 16.0)), vec2(vis.w * 1.4 * inn, band_h) * v.scale, 0.0, rot, INK);
-    slab_turned(TOP, v.p(c), vec2(vis.w * 1.4 * inn, band_h * 0.82) * v.scale, 0.0, rot, RED);
+    // The band is a plane that swings in from edge-on and tips away as it leaves.
+    let bp = Persp::new(c, 0.22 + (1.0 - inn) * 1.1 - out * 0.6, -0.08, rot);
+    let bw = vis.w * 1.4 * inn;
+    quad4(TOP, bp.slab(v, Rect::new(-bw * 0.5, -band_h * 0.5 + 16.0, bw, band_h), 0.0, 40.0), INK);
+    quad4(TOP, bp.slab(v, Rect::new(-bw * 0.5, -band_h * 0.41, bw, band_h * 0.82), 0.0, 0.0), RED);
     let label = format!("DAY {:02}", l.day);
     let size = if v.portrait { 150.0 } else { 170.0 };
     let w = size * 0.62 * label.len() as f32;
     ransom(ctx, v, c + vec2(-w * 0.5, -30.0), &label, size, 3.0 + l.day as f32, t * 1.6, (TOP, TOPTEXT), false);
     let sub = if l.day == 1 { "SHATTER THE MARKS. THE DAY WILL REPEAT." } else { "THE SAME DAY. AGAIN." };
-    let st = Txt::new(TOPTEXT, k.anton, if v.portrait { 40.0 } else { 34.0 }, PAPER).anchor(0.5, 0.5).rot(rot);
-    let sp = c + rotate(vec2(0.0, size * 0.62), rot);
-    let sz = text_size(ctx, v, &st, sub);
-    slab_turned(TOP, v.p(sp), (sz + vec2(40.0, 10.0)) * v.scale * inn, 10.0 * v.scale, rot, INK);
-    text(ctx, v, sp, st.alpha(inn), sub);
+    let st = Txt::new(TOPTEXT, k.anton, if v.portrait { 40.0 } else { 34.0 }, PAPER).anchor(0.5, 0.5);
+    let sz = (text_size(ctx, v, &st, sub) + vec2(40.0, 10.0)) * inn;
+    quad4(TOP, bp.slab(v, Rect::new(-sz.x * 0.5, size * 0.62 - sz.y * 0.5, sz.x, sz.y), 10.0, -20.0), INK);
+    ptext(ctx, v, &bp, vec3(0.0, size * 0.62, -20.0), st.alpha(inn), sub, Vec3::ZERO, 0, INK);
 }
 
 fn timeup(ctx: &mut Ctx, f: &Frame, l: &Loop) {
@@ -1852,9 +1866,10 @@ fn timeup(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     disc(TOP, v.p(c), 18.0 * v.scale, RED, 16);
     if pt > 0.15 {
         let s = 1.0 + (1.0 - ease_out_back((pt - 0.15) / 0.3)) * 1.5;
-        let t = Txt::new(TOPTEXT, k.abril, if v.portrait { 170.0 } else { 190.0 }, PAPER).anchor(0.5, 0.5).rot(-0.08).shear(-0.15).scale(s);
-        text(ctx, v, c + vec2(12.0, 12.0), t.color(RED), "DAY OVER");
-        text(ctx, v, c, t, "DAY OVER");
+        let size = if v.portrait { 170.0 } else { 190.0 };
+        let t = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(0.5, 0.5).shear(-0.15).scale(s);
+        let p = Persp::new(c, -0.3 + (s - 1.0) * 0.9, 0.12 - (s - 1.0) * 0.5, -0.08);
+        ptext(ctx, v, &p, Vec3::ZERO, t, "DAY OVER", vec3(size * 0.012, size * 0.014, size * 0.05), 9, RED);
     }
 }
 
@@ -1873,12 +1888,18 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let por = v.portrait;
     let band = ease_out_expo(pt / 0.35);
     let title_at = if por { vec2(60.0, vis.y + 200.0) } else { vec2(90.0, 200.0) };
-    slab_turned(TOP, v.p(title_at + vec2(500.0, 10.0)), vec2(2600.0 * band, 210.0) * v.scale, 0.0, -0.06, RED);
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
+    };
+    let tp = Persp::new(title_at, 0.26 + (1.0 - band) * 1.0, -0.06, -0.06).toward(ptr, vec2(960.0, 540.0), 960.0, 0.1);
+    let bw = 2600.0 * band;
+    quad4(TOP, tp.slab(v, Rect::new(500.0 - bw * 0.5, 10.0 - 105.0, bw, 210.0), 0.0, 30.0), RED);
     ransom(ctx, v, title_at + vec2(10.0, -130.0), &format!("DAY {:02}", l.day), if por { 64.0 } else { 52.0 }, 5.0 + l.day as f32, pt * 1.5, (TOP, TOPTEXT), false);
-    let tt = Txt::new(TOPTEXT, k.abril, if por { 160.0 } else { 170.0 }, PAPER).anchor(0.0, 0.5).rot(-0.06).shear(-0.1);
+    let ts = if por { 160.0 } else { 170.0 };
+    let tt = Txt::new(TOPTEXT, k.abril, ts, PAPER).anchor(0.0, 0.5).shear(-0.1);
     let slide = (1.0 - ease_out_expo(pt / 0.4)) * -900.0;
-    text(ctx, v, title_at + vec2(slide + 10.0, 10.0), tt.color(INK), "RESULTS");
-    text(ctx, v, title_at + vec2(slide, 0.0), tt, "RESULTS");
+    ptext(ctx, v, &tp, vec3(slide, 0.0, -10.0), tt, "RESULTS", vec3(ts * 0.012, ts * 0.014, ts * 0.05), 8, INK);
 
     let bonus = [1.0, 1.0, 1.1, 1.25, 1.5][l.rank as usize];
     let rows = [
@@ -1890,6 +1911,8 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     ];
     let (rx, mut ry, rw, rh) = if por { (60.0, vis.y + 360.0, 960.0, 80.0) } else { (110.0, 350.0, 820.0, 70.0) };
     let stage = STAGE.with(|s| s.get());
+    let rp = Persp::new(vec2(rx, ry), if por { 0.1 } else { 0.2 }, -0.04, 0.0).toward(ptr, vec2(960.0, 540.0), 960.0, 0.06);
+    let ry0 = ry;
     for (i, (label, value, _)) in rows.iter().enumerate() {
         let at = 0.35 + i as f32 * 0.16;
         let e = ease_out_expo((pt - at) / 0.3);
@@ -1901,11 +1924,14 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
             STAGE.with(|s| s.set(i as u32 + 1));
             sfx("tick");
         }
-        let row = Rect::new(rx + (1.0 - e) * -700.0 + i as f32 * 8.0, ry, rw, rh);
-        slab(TOP, v.r(row), 12.0 * v.scale, if i == 4 { RED } else { PAPER.alpha(0.08) });
-        outline(TOP, &slab_quad(v, row, 12.0), 1.5 * v.scale, PAPER.alpha(0.5));
-        text(ctx, v, vec2(row.x + 30.0, row.y + rh * 0.5), Txt::new(TOPTEXT, k.anton, if por { 38.0 } else { 32.0 }, PAPER).anchor(0.0, 0.5), label);
-        text(ctx, v, vec2(row.x + rw - 30.0, row.y + rh * 0.5), Txt::new(TOPTEXT, k.abril, if por { 52.0 } else { 46.0 }, if i == 4 { PAPER } else { GOLD }).anchor(1.0, 0.5), value);
+        let row = Rect::new((1.0 - e) * -700.0 + i as f32 * 8.0, ry - ry0, rw, rh);
+        let z = (1.0 - e) * -200.0;
+        let q = rp.slab(v, row, 12.0, z);
+        quad4(TOP, q, if i == 4 { RED } else { PAPER.alpha(0.08) });
+        outline(TOP, &q, 1.5 * v.scale, PAPER.alpha(0.5));
+        let cy = row.y + rh * 0.5;
+        ptext(ctx, v, &rp, vec3(row.x + 30.0, cy, z), Txt::new(TOPTEXT, k.anton, if por { 38.0 } else { 32.0 }, PAPER).anchor(0.0, 0.5), label, Vec3::ZERO, 0, INK);
+        ptext(ctx, v, &rp, vec3(row.x + rw - 30.0, cy, z), Txt::new(TOPTEXT, k.abril, if por { 52.0 } else { 46.0 }, if i == 4 { PAPER } else { GOLD }).anchor(1.0, 0.5), value, Vec3::ZERO, 0, INK);
         ry += rh + 14.0;
     }
     // The rank, stamped.
@@ -1926,8 +1952,11 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         burst(TOP, v.p(rank_at), rr * 0.75 * sc * v.scale, rr * 1.25 * sc * v.scale, 14, 5.0, pt * 0.2, RED);
         disc(TOP, v.p(rank_at), rr * 0.82 * sc * v.scale, INK, 40);
         ring(TOP, v.p(rank_at), rr * 0.74 * sc * v.scale, 6.0 * v.scale, PAPER, 40);
-        let lt = Txt::new(TOPTEXT, k.abril, rr * 1.5, if l.rank == 4 { GOLD } else { PAPER }).anchor(0.5, 0.5).rot(-0.15).scale(sc);
-        text(ctx, v, rank_at + vec2(0.0, -8.0), lt, rank_name(l.rank));
+        // The letter is stamped down: it falls from edge-on and rocks as it lands.
+        let lt = Txt::new(TOPTEXT, k.abril, rr * 1.5, if l.rank == 4 { GOLD } else { PAPER }).anchor(0.5, 0.5).scale(sc);
+        let rock = (pt * 2.0).sin() * 0.12;
+        let lp = Persp::new(rank_at + vec2(0.0, -8.0), rock - 0.2, (1.0 - ease_out_back(e.min(1.0))) * 1.3 + 0.1, -0.15);
+        ptext(ctx, v, &lp, Vec3::ZERO, lt, rank_name(l.rank), vec3(2.0, 2.5, 9.0), 8, if l.rank == 4 { RED } else { DEEP });
         text(ctx, v, rank_at + vec2(0.0, -rr * 1.15 * sc), Txt::new(TOPTEXT, k.anton, 40.0, PAPER).anchor(0.5, 0.5).rot(-0.05), "RANK");
     }
     // The ink, counted into the bank.
@@ -1940,8 +1969,10 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         }
         let it = Txt::new(TOPTEXT, k.anton, 34.0, PAPER).anchor(0.0, 0.5);
         text(ctx, v, ink_at, it, "INK EARNED");
-        let gt = Txt::new(TOPTEXT, k.abril, if por { 86.0 } else { 96.0 }, GOLD).anchor(0.0, 0.5).rot(-0.05);
-        text(ctx, v, ink_at + vec2(0.0, 80.0), gt, &format!("+{}", fmt((l.banked * ce) as f64)));
+        let gs = if por { 86.0 } else { 96.0 };
+        let gt = Txt::new(TOPTEXT, k.abril, gs, GOLD).anchor(0.0, 0.5);
+        let gp = Persp::new(ink_at + vec2(0.0, 80.0), 0.35 + (1.0 - ce) * 0.8, -0.05, -0.05);
+        ptext(ctx, v, &gp, Vec3::ZERO, gt, &format!("+{}", fmt((l.banked * ce) as f64)), vec3(1.2, 1.4, 5.0), 7, DEEP);
         let bt = Txt::new(TOPTEXT, k.monob, 22.0, CYAN).anchor(0.0, 0.5);
         text(ctx, v, ink_at + vec2(4.0, 160.0), bt, &format!("BANK  {}", fmt(sv.bank - l.banked as f64 * (1.0 - ce) as f64)));
     }
@@ -2026,9 +2057,10 @@ fn allout(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         let s = 1.0 + (1.0 - ease_out_back((pt - 0.3) / 0.25)) * 2.0;
         let size = if v.portrait { 150.0 } else { 200.0 };
         let at = c + vec2(-size * 1.6, size * 0.95);
-        let t = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(0.0, 0.5).rot(-0.2).shear(-0.2).scale(s);
-        text(ctx, v, at + vec2(12.0, 12.0), t.color(INK), "ALL-OUT");
-        text(ctx, v, at, t, "ALL-OUT");
+        let t = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(0.0, 0.5).shear(-0.2).scale(s);
+        let mut p = Persp::new(at, -0.42 + (s - 1.0) * 0.5, 0.15, -0.2);
+        p.focal = 1200.0;
+        ptext(ctx, v, &p, Vec3::ZERO, t, "ALL-OUT", vec3(size * 0.012, size * 0.014, size * 0.06), 10, INK);
         if pt > 0.45 {
             ransom(ctx, v, at + vec2(size * 0.4, size * 0.75), "ATTACK!", size * 0.55, 11.0, (pt - 0.45) * 2.0, (TOP, TOPTEXT), false);
         }
@@ -2036,11 +2068,13 @@ fn allout(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     if pt > 2.05 {
         let e = ease_out_back((pt - 2.05) / 0.3) * (1.0 - out);
         let at = c + vec2(0.0, 0.0);
-        slab_turned(TOP, v.p(at), vec2(1100.0, 260.0) * v.scale * e, 30.0 * v.scale, -0.08, PAPER);
-        let t = Txt::new(TOPTEXT, k.abril, 110.0, RED).anchor(0.5, 0.5).rot(-0.08).scale(e);
-        text(ctx, v, at + vec2(0.0, -30.0), t, "CURTAIN CALL");
-        let gt = Txt::new(TOPTEXT, k.anton, 54.0, INK).anchor(0.5, 0.5).rot(-0.08).scale(e);
-        text(ctx, v, at + vec2(0.0, 70.0), gt, &format!("+{} INK", fmt(l.burst_ink as f64)));
+        let p = Persp::new(at, 0.25 + (1.0 - e) * 1.2, -0.1, -0.08);
+        quad4(TOP, p.slab(v, Rect::new(-550.0 * e + 14.0, -130.0 * e + 14.0, 1100.0 * e, 260.0 * e), 30.0 * e, 30.0), INK);
+        quad4(TOP, p.slab(v, Rect::new(-550.0 * e, -130.0 * e, 1100.0 * e, 260.0 * e), 30.0 * e, 0.0), PAPER);
+        let t = Txt::new(TOPTEXT, k.abril, 110.0, RED).anchor(0.5, 0.5).scale(e);
+        ptext(ctx, v, &p, vec3(0.0, -30.0 * e, -10.0), t, "CURTAIN CALL", vec3(1.3, 1.5, 5.0), 6, DEEP);
+        let gt = Txt::new(TOPTEXT, k.anton, 54.0, INK).anchor(0.5, 0.5).scale(e);
+        ptext(ctx, v, &p, vec3(0.0, 70.0 * e, -10.0), gt, &format!("+{} INK", fmt(l.burst_ink as f64)), Vec3::ZERO, 0, INK);
     }
 }
 
@@ -2079,10 +2113,10 @@ fn finale(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let c = vis.center();
     let size = if v.portrait { 150.0 } else { 190.0 };
     let e1 = ease_out_back(t / 0.4);
-    let tt = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(0.5, 0.5).rot(-0.08).shear(-0.15).scale(e1).alpha(fade);
+    let tt = Txt::new(TOPTEXT, k.abril, size, PAPER).anchor(0.5, 0.5).shear(-0.15).scale(e1).alpha(fade);
     let top = c + vec2(0.0, -size * 1.1);
-    text(ctx, v, top + vec2(12.0, 12.0), tt.color(GOLD), "THE LOOP");
-    text(ctx, v, top, tt, "THE LOOP");
+    let p = Persp::new(top, (1.0 - e1) * 1.4 + (t * 0.8).sin() * 0.12, -0.1, -0.08);
+    ptext(ctx, v, &p, Vec3::ZERO, tt, "THE LOOP", vec3(size * 0.012, size * 0.014, size * 0.05), 9, GOLD);
     if t > 0.5 {
         let w = size * 0.6 * 9.0;
         ransom(ctx, v, c + vec2(-w * 0.5, size * 0.05), "IS BROKEN", size * 0.8, 21.0, (t - 0.5) * 1.6, (TOP, TOPTEXT), false);

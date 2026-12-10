@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.3.0 - 2026-12-11
+
+### Added
+
+- Real perspective for type: words sit on planes turned in 3D, drawn a letter at a time through a pinhole camera, with extruded block depth.
+- The menu words lean into the page, flip in edge-on, swing round to face you when chosen, and the stack tilts toward the pointer.
+- Page titles, the contact headline, the works list and the project name, the status plates and buttons all live on tilted planes; buttons and engine cards turn toward the pointer.
+- Ransom-note letters are cutout cards that flutter and flip as they land.
+- The Loop's combo count, banners, callouts, DAY OVER, results, rank stamp, all-out and finale are drawn in perspective.
+- `?bot` fires the all-out when its meter fills.
+
+### Fixed
+
+- The Loop's panel no longer covers the name on the profile page or the titles on phones.
+
 ## v1.2.0 - 2026-12-11
 
 ### Added

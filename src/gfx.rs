@@ -436,6 +436,164 @@ pub fn paragraph(ctx: &mut Ctx, view: &View, at: Vec2, width: f32, t: Txt, s: &s
     size / view.scale
 }
 
+/// A plane turned in 3D and seen through a pinhole camera. Local points are design units on
+/// the plane (z leaves it, positive away from the viewer); `project` gives design points.
+/// Text drawn through it goes letter by letter, each glyph bent by the plane's local Jacobian,
+/// so words really recede instead of only rotating.
+#[derive(Clone, Copy)]
+pub struct Persp {
+    /// Where local (0, 0, 0) lands, in design units.
+    pub at: Vec2,
+    /// Turn about the plane's vertical axis: positive pushes local +x away.
+    pub yaw: f32,
+    /// Turn about the horizontal axis: positive pushes local +y away.
+    pub pitch: f32,
+    /// In-screen turn after projection, like `Txt::rot`.
+    pub roll: f32,
+    /// Camera distance in design units; smaller is more extreme.
+    pub focal: f32,
+}
+
+impl Persp {
+    pub fn new(at: Vec2, yaw: f32, pitch: f32, roll: f32) -> Persp {
+        Persp { at, yaw, pitch, roll, focal: 1500.0 }
+    }
+
+    pub fn project3(&self, p: Vec3) -> Vec2 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (x1, z1) = (p.x * cy - p.z * sy, p.x * sy + p.z * cy);
+        let (sp, cp) = self.pitch.sin_cos();
+        let (y1, z2) = (p.y * cp - z1 * sp, p.y * sp + z1 * cp);
+        let s = self.focal / (self.focal + z2).max(self.focal * 0.15);
+        self.at + rotate(vec2(x1, y1) * s, self.roll)
+    }
+
+    pub fn project(&self, p: Vec2) -> Vec2 {
+        self.project3(p.extend(0.0))
+    }
+
+    /// The projection's local linear map at a point: [dx/du, dx/dv, dy/du, dy/dv].
+    pub fn jac(&self, p: Vec3) -> [f32; 4] {
+        let h = 0.5;
+        let du = (self.project3(p + vec3(h, 0.0, 0.0)) - self.project3(p - vec3(h, 0.0, 0.0))) / (2.0 * h);
+        let dv = (self.project3(p + vec3(0.0, h, 0.0)) - self.project3(p - vec3(0.0, h, 0.0))) / (2.0 * h);
+        [du.x, dv.x, du.y, dv.y]
+    }
+
+    /// A local rectangle (leaning like `slab` by `lean`) as four layer-unit corners.
+    pub fn slab(&self, v: &View, r: Rect, lean: f32, z: f32) -> [Vec2; 4] {
+        [
+            vec3(r.x + lean, r.y, z),
+            vec3(r.x + r.w + lean, r.y, z),
+            vec3(r.x + r.w - lean, r.y + r.h, z),
+            vec3(r.x - lean, r.y + r.h, z),
+        ]
+        .map(|p| v.p(self.project3(p)))
+    }
+
+    /// Whether a design point falls inside the projected local rectangle.
+    pub fn hit(&self, r: Rect, p: Vec2) -> bool {
+        let q = [vec2(r.x, r.y), vec2(r.x + r.w, r.y), vec2(r.x + r.w, r.y + r.h), vec2(r.x, r.y + r.h)].map(|c| self.project(c));
+        let mut sign = 0.0;
+        for i in 0..4 {
+            let (a, b) = (q[i], q[(i + 1) % 4]);
+            let c = (b - a).perp_dot(p - a);
+            if c * sign < 0.0 {
+                return false;
+            }
+            if c != 0.0 {
+                sign = c;
+            }
+        }
+        true
+    }
+
+    /// The same plane leaned toward a pointer: `amount` radians at the screen's edge.
+    pub fn toward(mut self, pointer: Vec2, center: Vec2, reach: f32, amount: f32) -> Persp {
+        let d = ((pointer - center) / reach).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+        self.yaw -= d.x * amount;
+        self.pitch += d.y * amount;
+        self
+    }
+}
+
+/// Lays a line of text out as letters: (letter, centre x, width) in design units, from x = 0.
+pub fn letters(ctx: &mut Ctx, v: &View, t: &Txt, s: &str) -> (Vec<(String, f32, f32)>, Vec2) {
+    let full = text_size(ctx, v, t, s);
+    let mut out = Vec::new();
+    let mut prefix = String::new();
+    for ch in s.chars() {
+        let x0 = if prefix.is_empty() { 0.0 } else { text_size(ctx, v, t, &prefix).x };
+        prefix.push(ch);
+        if ch == ' ' {
+            continue;
+        }
+        let letter = ch.to_string();
+        let w = text_size(ctx, v, t, &letter).x;
+        out.push((letter, x0 + w * 0.5, w));
+    }
+    (out, full)
+}
+
+/// One glyph centred on a local 3D point of a plane, scaled by `t.scale`.
+pub fn pglyph(ctx: &mut Ctx, v: &View, p: &Persp, center: Vec3, t: &Txt, letter: &str) {
+    let b = block(letter, t.font, t.size * v.scale);
+    let size = measure(ctx, &b);
+    let [a, bb, c, d] = p.jac(center);
+    let k = t.scale;
+    let m = [a * k, (a * t.shear + bb) * k, c * k, (c * t.shear + d) * k];
+    let pivot = size * 0.5;
+    let cmd = ctx.draw.block(t.layer, v.p(p.project3(center)) - pivot, &b);
+    cmd.tint(t.color).alpha(t.alpha * t.color.a).z(t.z);
+    cmd.matrix = m;
+    cmd.pivot = pivot;
+}
+
+/// A line of text on a plane. `at` is a local point; `t.anchor` places the text around it.
+/// `depth` extrudes it backwards in `steps` copies of `deep` colour, each a local step of
+/// `depth`, so words read as solid blocks. Returns the unscaled design size.
+#[allow(clippy::too_many_arguments)]
+pub fn ptext(ctx: &mut Ctx, v: &View, p: &Persp, at: Vec3, t: Txt, s: &str, depth: Vec3, steps: usize, deep: Color) -> Vec2 {
+    if s.is_empty() || t.alpha <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let (ls, full) = letters(ctx, v, &t, s);
+    let origin = at - (full * t.anchor * t.scale).extend(0.0);
+    let cy = full.y * 0.5 * t.scale;
+    for i in (1..=steps).rev() {
+        // Solid sides that darken toward the back, so the word reads as a block, not a blur.
+        let shade = deep.lerp(INK, 0.55 * i as f32 / steps as f32).alpha(deep.a);
+        let layer = t.color(shade).alpha(t.alpha).z(t.z - 1.0);
+        for (l, x, _) in &ls {
+            pglyph(ctx, v, p, origin + vec3(x * t.scale, cy, 0.0) + depth * i as f32, &layer, l);
+        }
+    }
+    for (l, x, _) in &ls {
+        pglyph(ctx, v, p, origin + vec3(x * t.scale, cy, 0.0), &t, l);
+    }
+    full
+}
+
+/// A wrapped paragraph on a plane, drawn a word at a time (each word bent by the plane at its
+/// centre). `at` is the local top-left. Returns the design size.
+#[allow(clippy::too_many_arguments)]
+pub fn pparagraph(ctx: &mut Ctx, v: &View, p: &Persp, at: Vec3, width: f32, t: Txt, s: &str, line_height: f32) -> Vec2 {
+    let space = text_size(ctx, v, &t, "n n").x - 2.0 * text_size(ctx, v, &t, "n").x;
+    let lh = t.size * line_height;
+    let (mut x, mut y, mut widest) = (0.0f32, 0.0f32, 0.0f32);
+    for word in s.split(' ').filter(|w| !w.is_empty()) {
+        let w = text_size(ctx, v, &t, word);
+        if x > 0.0 && x + w.x > width {
+            x = 0.0;
+            y += lh;
+        }
+        pglyph(ctx, v, p, at + vec3(x + w.x * 0.5, y + lh * 0.5, 0.0), &t, word);
+        x += w.x + space;
+        widest = widest.max(x - space);
+    }
+    vec2(widest, y + lh)
+}
+
 pub fn hash(x: f32) -> f32 {
     let s = (x * 12.9898 + 78.233).sin() * 43758.547;
     s - s.floor()
@@ -501,9 +659,4 @@ pub fn spring(x: f32, v: f32, to: f32, stiffness: f32, damping: f32, dt: f32) ->
 pub fn rotate(v: Vec2, a: f32) -> Vec2 {
     let (s, c) = a.sin_cos();
     vec2(v.x * c - v.y * s, v.x * s + v.y * c)
-}
-
-/// A point in a turned box's own frame.
-pub fn local(p: Vec2, center: Vec2, rot: f32) -> Vec2 {
-    rotate(p - center, -rot)
 }
