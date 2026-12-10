@@ -8,7 +8,7 @@ struct Params { rows: array<vec4<f32>, 4>, }
 // rows[0] = (time, reveal 0..1, glitch, saturation of original 0..1)
 // rows[1] = (pointer.x, pointer.y, zoom, halftone scale)
 // rows[2] = (mask lean, mask jag, ink edge, exposure)
-// rows[3] = (focus.x, focus.y) in the photo's uv
+// rows[3] = (focus.x, focus.y) in the photo's uv, then the quad's width over height (0 = square)
 
 fn h21(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));
@@ -39,7 +39,8 @@ fn material(in: MaterialInput) -> vec4<f32> {
     let uv0 = in.uv;
     // Parallax: the photo drifts against the frame with the pointer.
     let drift = (params.rows[1].xy - 0.5) * 0.03;
-    var uv = (uv0 - 0.5) / zoom + focus + drift;
+    let aspect = select(1.0, params.rows[3].z, params.rows[3].z > 0.0);
+    var uv = (uv0 - 0.5) * vec2<f32>(aspect, 1.0) / zoom + focus + drift;
     // Horizontal tearing while glitching.
     let band = floor(uv0.y * 40.0 + t * 30.0);
     uv.x += (h21(vec2<f32>(band, floor(t * 20.0))) - 0.5) * 0.08 * glitch * step(0.7, h21(vec2<f32>(band, 3.0)));

@@ -289,6 +289,11 @@ pub fn flush(ctx: &mut Ctx, view: &View, poly_shader: Shader) {
 pub fn block(text: &str, font: Font, size: f32) -> Arc<TextBlock> {
     let key = (text.to_string(), font.0, (size * 8.0) as u32);
     BLOCKS.with(|b| {
+        // Counters make new strings every frame; start over rather than grow forever.
+        if b.borrow().len() > 3000 {
+            b.borrow_mut().clear();
+            SIZES.with(|s| s.borrow_mut().clear());
+        }
         b.borrow_mut()
             .entry(key)
             .or_insert_with(|| {

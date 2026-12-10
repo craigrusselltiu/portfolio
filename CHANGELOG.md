@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.0 - 2026-12-11
+
+### Added
+
+- The Loop: an optional time-loop game over the site, with days, ranks, combos, crits and an all-out attack.
+- A skill tree of sixteen skills bought with ink, ending in BREAK THE LOOP.
+- Fowlr birds as familiars and echoes that replay your clicks from past days.
+- Progress saved in the browser, and a `?bot` autoplayer for testing.
+
+### Changed
+
+- The rewind label moves below the game's day panel while a day is running.
+
 ## v1.1.0 - 2026-12-11
 
 ### Added

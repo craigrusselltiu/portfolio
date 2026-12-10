@@ -1,6 +1,7 @@
 //! Craig Russell Tiu's portfolio: a Fowlr game that is a website.
 
 mod content;
+mod game;
 mod gfx;
 mod pages;
 
@@ -21,7 +22,8 @@ pub const ENGINE: u32 = 2;
 pub const PROFILE: u32 = 3;
 pub const ARCHIVE: u32 = 4;
 pub const CONTACT: u32 = 5;
-pub const PAGE_NAMES: [&str; 6] = ["MENU", "WORKS", "ENGINE", "PROFILE", "ARCHIVE", "CONTACT"];
+pub const LOOP: u32 = 6;
+pub const PAGE_NAMES: [&str; 7] = ["MENU", "WORKS", "ENGINE", "PROFILE", "ARCHIVE", "CONTACT", "LOOP"];
 
 /// Everything the site remembers between frames. It lives in the world, so the x-ray can
 /// read it and rewinding restores it.
@@ -167,6 +169,7 @@ pub struct Kit {
 }
 
 /// Per-frame facts every page reads.
+#[derive(Clone, Copy)]
 pub struct Frame {
     pub view: View,
     /// The pointer in design units, and whether it is over the page.
@@ -196,6 +199,16 @@ thread_local! {
     static TRAIL: RefCell<Vec<Vec2>> = const { RefCell::new(Vec::new()) };
     static XRAY_SELECTED: RefCell<Option<Entity>> = const { RefCell::new(None) };
     static SHADER_SOURCE: RefCell<String> = const { RefCell::new(String::new()) };
+    static BLOCKED: RefCell<bool> = const { RefCell::new(false) };
+}
+
+/// While the game holds the pointer (over a mark, or between days), pages do not see it.
+pub fn set_blocked(on: bool) {
+    BLOCKED.with(|b| *b.borrow_mut() = on);
+}
+
+pub fn clear_history() {
+    HISTORY.with(|h| h.borrow_mut().clear());
 }
 
 pub fn kit() -> Kit {
@@ -240,13 +253,17 @@ fn init(app: &mut App) {
         app.layer(*layer, name, 1080.0);
     }
     app.resource(Site::default());
+    app.resource(game::Loop::default());
     app.screen(Scene::Site)
         .enter(setup)
         .update(tick)
         .update(background)
+        .update(game::update)
         .update(page)
         .update(effects)
         .update(hud)
+        .update(game::hud)
+        .update(cursor)
         .update(finish);
     app.start(Scene::Site);
 }
@@ -287,6 +304,7 @@ fn setup(ctx: &mut Ctx) {
         images,
     };
     KIT.with(|k| *k.borrow_mut() = Some(kit));
+    game::load();
     if let Some(bytes) = ctx.host.bytes("shaders/bg.wgsl") {
         SHADER_SOURCE.with(|s| *s.borrow_mut() = String::from_utf8_lossy(&bytes).into_owned());
     }
@@ -309,8 +327,20 @@ fn setup(ctx: &mut Ctx) {
     }
 }
 
-/// Builds this frame's shared facts.
+/// Builds this frame's shared facts, without the pointer while the game holds it.
 pub fn frame(ctx: &Ctx) -> Frame {
+    let mut f = frame_raw(ctx);
+    if BLOCKED.with(|b| *b.borrow()) {
+        f.present = false;
+        f.pressed = false;
+        f.released = false;
+        f.down = false;
+    }
+    f
+}
+
+/// This frame's facts with the pointer as it is.
+pub fn frame_raw(ctx: &Ctx) -> Frame {
     let site = ctx.world.res::<Site>();
     let view = View::of(ctx);
     let pointer = view.d(ctx.cursor(BG));
@@ -440,7 +470,10 @@ fn tick(ctx: &mut Ctx) {
     let dt = ctx.dt;
     // Rewind: hold R, or the engine page's button.
     let held = ctx.input.down(Key::R) && !ctx.input.down(Key::Ctrl);
-    let want = held || REWIND.with(|r| r.borrow().0);
+    let want = (held || REWIND.with(|r| r.borrow().0)) && !game::modal(ctx);
+    if !want {
+        game::rewind_released();
+    }
     let amount = REWIND.with(|r| {
         let mut r = r.borrow_mut();
         r.1 = approach(r.1, if want { 1.0 } else { 0.0 }, 10.0, dt);
@@ -454,8 +487,11 @@ fn tick(ctx: &mut Ctx) {
             h.pop().or(first)
         });
         if let Some(snap) = snap {
+            let ink = game::ink_now(ctx);
             if ctx.world.restore(&snap).is_err() {
                 HISTORY.with(|h| h.borrow_mut().clear());
+            } else {
+                game::on_rewind(ctx, ink);
             }
         }
     } else {
@@ -524,6 +560,7 @@ fn tick(ctx: &mut Ctx) {
     drop(site);
     if intro_done
         && page != MENU
+        && !game::modal(ctx)
         && (ctx.input.pressed(Key::Escape) || ctx.input.pressed(Key::Backspace) || ctx.input.mouse_pressed(Mouse::Right))
     {
         go(ctx, MENU, pointer);
@@ -545,6 +582,7 @@ fn background(ctx: &mut Ctx) {
         MENU => 0.0,
         WORKS | ARCHIVE => 0.42,
         ENGINE => 0.5,
+        LOOP => 0.62,
         _ => 0.3,
     };
     let reveal = if intro < 3.2 { ease_in_out((intro - 1.6) / 1.2) } else { 1.0 };
@@ -574,6 +612,7 @@ fn page(ctx: &mut Ctx) {
         ENGINE => pages::engine(ctx, &f),
         PROFILE => pages::profile(ctx, &f),
         ARCHIVE => pages::archive(ctx, &f),
+        LOOP => game::tree(ctx, &f),
         _ => pages::contact(ctx, &f),
     }
 }
@@ -699,14 +738,19 @@ fn hud(ctx: &mut Ctx) {
     let f = frame(ctx);
     pages::hud(ctx, &f);
     xray(ctx, &f);
-    // The cursor: a turning star that blooms over anything clickable.
-    let k = kit();
     let hot = CLICKABLE.with(|c| *c.borrow());
     // A click on nothing still answers: a few sparks, which the x-ray lists as entities.
     if f.pressed && !hot && ctx.world.res::<Site>().intro >= 3.2 {
         throw_sparks(ctx, f.pointer, 7, false);
         ctx.world.res_mut::<Site>().shake += 0.12;
     }
+}
+
+/// The cursor: a turning star that blooms over anything clickable.
+fn cursor(ctx: &mut Ctx) {
+    let f = frame_raw(ctx);
+    let k = kit();
+    let hot = CLICKABLE.with(|c| *c.borrow());
     if f.present && !web_touch() {
         let t = f.t;
         let p = f.view.p(f.pointer);
@@ -887,9 +931,10 @@ fn finish(ctx: &mut Ctx) {
     let sx = (hash(site.clock * 61.0) - 0.5) * 0.012 * shake;
     let sy = (hash(site.clock * 47.0 + 3.0) - 0.5) * 0.012 * shake;
     let vis = f.view.visible;
-    m.params[0] = [site.clock, 0.0018 + site.aberration * 0.02 + rewinding() * 0.01, site.flash, 0.045];
+    let tape = rewinding().max(game::rewind_fx());
+    m.params[0] = [site.clock, 0.0018 + site.aberration * 0.02 + tape * 0.01, site.flash, 0.045];
     m.params[1] = [site.xray, 0.0, sx, sy];
-    m.params[2] = [vis.w / vis.h, rewinding(), 0.0, 0.0];
+    m.params[2] = [vis.w / vis.h, tape, 0.0, 0.0];
     drop(site);
     ctx.draw.post_through(m, SHARDS);
     gfx::flush(ctx, &f.view, k.poly);
@@ -954,6 +999,8 @@ mod web {
         export function page_start() { const h = window.__site; return h && h.page != null ? h.page : -1; }
         export function page_set(p) { const h = window.__site; if (h && h.setPage) h.setPage(p); }
         export function page_touch() { const h = window.__site; return !!(h && h.touch); }
+        export function page_save(s) { const h = window.__site; if (h && h.save) h.save(s); }
+        export function page_load() { const h = window.__site; return (h && h.load && h.load()) || ''; }
     ")]
     extern "C" {
         pub fn page_frame(link: &str, sounds: Vec<String>, hot: bool);
@@ -961,6 +1008,8 @@ mod web {
         pub fn page_start() -> i32;
         pub fn page_set(p: u32);
         pub fn page_touch() -> bool;
+        pub fn page_save(s: &str);
+        pub fn page_load() -> String;
     }
 }
 
@@ -971,7 +1020,7 @@ fn web_frame(link: &str, sounds: &[&str], hot: bool) {
     let _ = (link, sounds, hot);
 }
 
-fn web_flag(name: &str) -> bool {
+pub fn web_flag(name: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     return web::page_flag(name);
     #[cfg(not(target_arch = "wasm32"))]
@@ -985,7 +1034,7 @@ fn web_page() -> Option<u32> {
     #[cfg(target_arch = "wasm32")]
     {
         let p = web::page_start();
-        return (0..6).contains(&p).then_some(p as u32);
+        return (0..7).contains(&p).then_some(p as u32);
     }
     #[cfg(not(target_arch = "wasm32"))]
     None
@@ -1003,4 +1052,18 @@ pub fn web_touch() -> bool {
     return web::page_touch();
     #[cfg(not(target_arch = "wasm32"))]
     false
+}
+
+pub fn web_save(s: &str) {
+    #[cfg(target_arch = "wasm32")]
+    web::page_save(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = s;
+}
+
+pub fn web_load() -> String {
+    #[cfg(target_arch = "wasm32")]
+    return web::page_load();
+    #[cfg(not(target_arch = "wasm32"))]
+    String::new()
 }

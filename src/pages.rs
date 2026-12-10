@@ -252,7 +252,7 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
         let s = ctx.world.res::<Site>();
         (s.focus, s.intro)
     };
-    let ready = intro >= 2.2;
+    let ready = intro >= 2.2 && !crate::game::modal(ctx);
     if ready {
         if ctx.input.pressed(Key::Down) || ctx.input.pressed(Key::Tab) {
             focus = (focus + 1).rem_euclid(5);
@@ -484,9 +484,9 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
     }
     // Key hints.
     let hints: &[(&str, &str)] = if v.portrait {
-        &[("TAP", "SELECT")]
+        &[]
     } else {
-        &[("CLICK", "SELECT"), ("ESC", "BACK"), ("X", "X-RAY"), ("R", "REWIND")]
+        &[("CLICK", "SELECT"), ("X", "X-RAY"), ("R", "REWIND")]
     };
     let mut hx = 64.0;
     let hy = if v.portrait { vis.y + 60.0 } else { 52.0 };
@@ -509,7 +509,7 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
 
 // ---------------------------------------------------------------- works
 
-fn header(ctx: &mut Ctx, f: &Frame, title: &str, sub: &str) -> f32 {
+pub fn header(ctx: &mut Ctx, f: &Frame, title: &str, sub: &str) -> f32 {
     let v = &f.view;
     let k = kit();
     let vis = v.vis();
@@ -539,11 +539,12 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
         let s = ctx.world.res::<Site>();
         (s.work.clamp(0, n - 1), s.scroll)
     };
-    if ctx.input.pressed(Key::Down) {
+    let keys = !crate::game::modal(ctx);
+    if keys && ctx.input.pressed(Key::Down) {
         work = (work + 1).min(n - 1);
         sfx("tick");
     }
-    if ctx.input.pressed(Key::Up) {
+    if keys && ctx.input.pressed(Key::Up) {
         work = (work - 1).max(0);
         sfx("tick");
     }
@@ -647,7 +648,7 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
         }
         arrow(OVER, v, vec2(bx + bw * 2.0 - 2.0, by + bh * 0.5), bh * 0.32, PAPER);
     }
-    if (ctx.input.pressed(Key::Enter)) && rewinding() < 0.5 {
+    if keys && ctx.input.pressed(Key::Enter) && rewinding() < 0.5 {
         hover_link(p.repo);
     }
     // Portrait pages scroll.
@@ -677,7 +678,7 @@ fn slab_points(v: &View, r: Rect, lean: f32) -> [Vec2; 4] {
     ]
 }
 
-fn scroll_page(ctx: &mut Ctx, f: &Frame, max: f32) {
+pub fn scroll_page(ctx: &mut Ctx, f: &Frame, max: f32) {
     let wheel = ctx.input.scroll;
     let mut s = ctx.world.res_mut::<Site>();
     let mut to = s.scroll_to - wheel * 120.0 - f.touch_scroll;
@@ -1145,7 +1146,9 @@ pub fn hud(ctx: &mut Ctx, f: &Frame) {
     if rewinding() > 0.05 {
         let a = rewinding();
         let t = Txt::new(TOPTEXT, k.monob, if v.portrait { 40.0 } else { 34.0 }, PAPER.alpha(a)).anchor(0.5, 0.5);
-        let c = vec2(vis.center().x, vis.y + 60.0);
+        // Drop below the game's day panel while a day is running.
+        let running = ctx.world.res::<crate::game::Loop>().phase == crate::game::RUNNING;
+        let c = vec2(vis.center().x, vis.y + if running { 180.0 } else { 60.0 });
         poly(TOP, &[v.p(c + vec2(-180.0, 0.0)), v.p(c + vec2(-150.0, -18.0)), v.p(c + vec2(-150.0, 18.0))], RED.alpha(a));
         poly(TOP, &[v.p(c + vec2(-150.0, 0.0)), v.p(c + vec2(-120.0, -18.0)), v.p(c + vec2(-120.0, 18.0))], RED.alpha(a));
         text(ctx, v, c + vec2(30.0, 0.0), t, "REWIND");

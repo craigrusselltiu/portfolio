@@ -60,7 +60,7 @@
 </main>
 
 <script type="module">
-  const PAGES = ["", "works", "engine", "profile", "archive", "contact"];
+  const PAGES = ["", "works", "engine", "profile", "archive", "contact", "loop"];
   const canvas = document.getElementById("stage");
   const load = document.getElementById("load");
   const params = new URLSearchParams(location.search);
@@ -99,6 +99,8 @@
     f.type = "bandpass"; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + len);
     n.connect(f); env(f, t, peak, len); n.start(t);
   }
+  const gates = {};
+  function gate(name, ms) { const n = performance.now(); if (n - (gates[name] || 0) < ms) return false; gates[name] = n; return true; }
   const SOUNDS = {
     tick() { const n = performance.now(); if (n - lastTick < 45) return; lastTick = n; tone("square", 1900, 1300, 0.035, 0.04); },
     select() { tone("square", 660, 660, 0.06, 0.05); tone("square", 990, 990, 0.09, 0.05, 0.05); },
@@ -106,6 +108,23 @@
     whoosh() { hiss(0.45, 0.22, 300, 4000, 1.2); },
     rewind() { hiss(0.12, 0.05, 2000, 4000, 4); },
     shader() { tone("sawtooth", 220, 880, 0.25, 0.05); },
+    hit() { if (!gate("hit", 30)) return; hiss(0.07, 0.14, 2600, 900, 1.5); tone("square", 220, 90, 0.07, 0.05); },
+    crit() { tone("square", 1320, 1320, 0.08, 0.06); tone("square", 1760, 1760, 0.16, 0.06, 0.07); tone("sine", 130, 40, 0.3, 0.45); },
+    kill() { if (!gate("kill", 25)) return; hiss(0.2, 0.16, 7000, 1500, 0.8); tone("triangle", 900, 260, 0.12, 0.07); },
+    coin() { if (!gate("coin", 40)) return; tone("square", 2300 + Math.random() * 700, 2800, 0.035, 0.02); },
+    gold() { [1568, 2093, 2637].forEach((f, i) => tone("triangle", f, f, 0.12, 0.05, i * 0.05)); },
+    combo() { tone("square", 880, 880, 0.05, 0.05); tone("square", 1175, 1175, 0.05, 0.05, 0.05); tone("square", 1760, 1760, 0.12, 0.05, 0.1); },
+    ready() { tone("sawtooth", 300, 1200, 0.35, 0.05); },
+    slash() { if (!gate("slash", 20)) return; hiss(0.12, 0.2, 9000, 2000, 2); },
+    allout() { hiss(0.9, 0.3, 200, 7000, 0.7); tone("sawtooth", 70, 420, 0.7, 0.14); tone("square", 660, 660, 0.1, 0.06, 0.3); tone("square", 990, 990, 0.25, 0.06, 0.4); },
+    reset() { hiss(1.5, 0.22, 5000, 200, 1); tone("sine", 600, 60, 1.5, 0.16); },
+    rank() { tone("sine", 90, 30, 0.5, 0.6); hiss(0.3, 0.3, 1500, 200, 0.6); },
+    buy() { [523, 659, 784, 1047].forEach((f, i) => tone("square", f, f, 0.12, 0.045, i * 0.06)); tone("sine", 160, 50, 0.35, 0.4); },
+    deny() { tone("sawtooth", 140, 110, 0.18, 0.08); tone("sawtooth", 147, 115, 0.18, 0.06); },
+    day() { tone("sine", 70, 35, 0.6, 0.5); hiss(0.5, 0.2, 400, 3000, 1); tone("square", 784, 784, 0.12, 0.04, 0.22); tone("square", 1175, 1175, 0.2, 0.04, 0.32); },
+    beat() { tone("sine", 75, 45, 0.14, 0.45); tone("sine", 75, 45, 0.14, 0.32, 0.17); },
+    ghost() { if (!gate("ghost", 40)) return; tone("sine", 1400, 700, 0.12, 0.03); },
+    finale() { [262, 330, 392, 523, 659].forEach(f => tone("sawtooth", f, f * 1.01, 2.6, 0.035)); hiss(2.0, 0.25, 200, 8000, 0.5); tone("sine", 60, 30, 1.6, 0.6); },
     mute() { muted = true; },
     unmute() { muted = false; tone("square", 990, 990, 0.06, 0.05); },
   };
@@ -118,7 +137,7 @@
   // ------------------------------------------------------------ the bridge the game calls
   let link = "", tapAt = 0;
   window.__site = {
-    flags: { skipIntro: params.has("skip") || hashPage > 0 },
+    flags: { skipIntro: params.has("skip") || hashPage > 0, bot: params.has("bot") },
     page: hashPage > 0 ? hashPage : null,
     touch,
     frame(l, sounds, hot) {
@@ -128,6 +147,8 @@
       if (tapAt && l && performance.now() - tapAt < 400) { tapAt = 0; window.open(l, "_blank", "noopener"); }
       for (const s of sounds) play(s);
     },
+    save(s) { try { localStorage.setItem("fowlr-loop", s); } catch {} },
+    load() { try { return localStorage.getItem("fowlr-loop") || ""; } catch { return ""; } },
     setPage(p) {
       const h = PAGES[p] ? "#" + PAGES[p] : location.pathname + location.search;
       history.replaceState(null, "", h);
