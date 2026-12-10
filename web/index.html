@@ -8,8 +8,11 @@
 <meta name="theme-color" content="#0a0a0d">
 <meta property="og:title" content="Craig Russell Tiu // AI-mancer">
 <meta property="og:description" content="A portfolio that is a game: Rust, WebAssembly and WebGPU, drawn by the Fowlr engine.">
-<meta property="og:image" content="og.png">
+<meta property="og:image" content="https://craigrusselltiu.github.io/portfolio/og.jpg">
+<meta property="og:url" content="https://craigrusselltiu.github.io/portfolio/">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root { --ink: #0a0a0d; --paper: #f4efe4; --red: #ff1d43; --cyan: #35d4cc; }
   html, body { margin: 0; height: 100%; background: var(--ink); overflow: hidden; color: var(--paper); font: 16px/1.5 system-ui, sans-serif; }
@@ -113,13 +116,16 @@
   }
 
   // ------------------------------------------------------------ the bridge the game calls
-  let link = "";
+  let link = "", tapAt = 0;
   window.__site = {
     flags: { skipIntro: params.has("skip") || hashPage > 0 },
     page: hashPage > 0 ? hashPage : null,
     touch,
     frame(l, sounds, hot) {
       link = l;
+      // A quick tap can end before the game has seen it; open what it lands on next frame,
+      // still inside the tap's user activation.
+      if (tapAt && l && performance.now() - tapAt < 400) { tapAt = 0; window.open(l, "_blank", "noopener"); }
       for (const s of sounds) play(s);
     },
     setPage(p) {
@@ -128,7 +134,12 @@
     },
   };
   // Links open from the gesture itself, so no popup blocker gets in the way.
-  canvas.addEventListener("click", () => { if (link) window.open(link, "_blank", "noopener"); });
+  let pointerType = "mouse";
+  canvas.addEventListener("pointerdown", e => { pointerType = e.pointerType; });
+  canvas.addEventListener("click", () => {
+    if (link) { tapAt = 0; window.open(link, "_blank", "noopener"); }
+    else if (pointerType !== "mouse") tapAt = performance.now();
+  });
 
   // ------------------------------------------------------------ load, then start
   function fail(why) {

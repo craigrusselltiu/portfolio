@@ -336,6 +336,12 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
     }
     if hovered >= 0 {
         focus = hovered;
+        // With the x-ray open, the inspector follows the word under the pointer.
+        if ctx.world.res::<Site>().xray_on {
+            if let Some((ent, _)) = words.iter().find(|(_, w)| w.index as i32 == hovered) {
+                crate::XRAY_SELECTED.with(|s| *s.borrow_mut() = Some(*ent));
+            }
+        }
     }
     let last = LAST_HOVER.with(|h| h.get());
     if focus != last {
@@ -367,7 +373,9 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
             continue;
         }
         let fly = (1.0 - enter) * 1400.0;
-        let pos = l.pos + rotate(vec2(fly, 0.0), rot);
+        // At rest the words breathe, each on its own beat.
+        let sway = vec2(0.0, (f.t * 1.1 + w.index as f32 * 1.7).sin() * 5.0 * (1.0 - hover));
+        let pos = l.pos + rotate(vec2(fly, 0.0), rot) + sway;
         let scale = 1.0 + hover * 0.1 + pop * 0.08;
         let dir = rotate(vec2(1.0, 0.0), rot);
         let nrm = vec2(-dir.y, dir.x);
@@ -391,9 +399,9 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
             poly(SHAPE, &wedge.map(|p| v.p(p)), INK);
             // The tag beneath it.
             let tag_at = pos + dir * sz.x * 0.62 * scale + nrm * size * 0.86;
-            let tt = Txt::new(TEXT, k.anton, 30.0 * v.scale.min(1.0).max(0.8) * if v.portrait { 1.3 } else { 1.0 }, PAPER).anchor(0.5, 0.5).rot(rot).z(3.0);
+            let tt = Txt::new(OVERTEXT, k.anton, if v.portrait { 40.0 } else { 30.0 }, PAPER).anchor(0.5, 0.5).rot(rot);
             let tsz = text_size(ctx, v, &tt, l.tag);
-            slab_turned(SHAPE, v.p(tag_at), (tsz + vec2(36.0, 10.0)) * v.scale * grow, 8.0 * v.scale, rot, INK);
+            slab_turned(OVER, v.p(tag_at), (tsz + vec2(36.0, 10.0)) * v.scale * grow, 8.0 * v.scale, rot, INK);
             text(ctx, v, tag_at, tt.scale(grow), l.tag);
         }
         let color = PAPER.lerp(INK, hover);
@@ -508,7 +516,8 @@ fn header(ctx: &mut Ctx, f: &Frame, title: &str, sub: &str) -> f32 {
     let e = f.e;
     let enter = ease_out_expo((e - 0.2) / 0.5);
     let (at, size) = if v.portrait { (vec2(50.0, vis.y + 150.0), 150.0) } else { (vec2(64.0, 120.0), 140.0) };
-    let at = at + vec2((1.0 - enter) * -600.0, 0.0);
+    let scroll = if v.portrait { ctx.world.res::<Site>().scroll } else { 0.0 };
+    let at = at + vec2((1.0 - enter) * -600.0, -scroll);
     let t = Txt::new(TEXT, k.abril, size, PAPER).anchor(0.0, 0.5).rot(-0.05).shear(-0.12);
     text(ctx, v, at + vec2(9.0, 9.0), t.color(RED).z(-1.0), title);
     let w = text(ctx, v, at, t, title);
@@ -570,9 +579,11 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
         text(ctx, v, vec2(rr.x + 24.0 + fs * 1.7, rr.y + rr.h * 0.52), Txt::new(TEXT, k.anton, fs, fg).anchor(0.0, 0.5), p.name);
         text(ctx, v, vec2(rr.x + rr.w + if sel { 20.0 } else { -16.0 }, rr.y + rr.h * 0.5), Txt::new(TEXT, k.mono, fs * 0.45, if sel { INK } else { PAPER.alpha(0.55) }).anchor(1.0, 0.5), p.kind);
     }
+    let mut jump = false;
     if let Some(i) = over {
         if i != work && (!v.portrait || f.pressed) {
             work = i;
+            jump = v.portrait;
             sfx("tick");
         }
     }
@@ -646,6 +657,10 @@ pub fn works(ctx: &mut Ctx, f: &Frame) {
     }
     let mut s = ctx.world.res_mut::<Site>();
     s.work = work;
+    // On a phone the card sits below the list, so a tap scrolls down to it.
+    if jump {
+        s.scroll_to = (dy + scroll - vis.y - 140.0).max(0.0);
+    }
     s.bloom_x = approach(s.bloom_x, art.x + art.w * 0.7, 6.0, f.dt);
     s.bloom_y = approach(s.bloom_y, art.y + art.h * 0.5, 6.0, f.dt);
     s.bloom_r = approach(s.bloom_r, 380.0, 4.0, f.dt);
@@ -1030,7 +1045,7 @@ pub fn contact(ctx: &mut Ctx, f: &Frame) {
     let vis = v.vis();
     let e = f.e;
     let lines: [(&str, f32, f32, Font); 3] = if v.portrait {
-        [("LET'S MAKE", 150.0, -0.08, k.abril), ("SOMETHING", 150.0, -0.12, k.dm), ("UNREASONABLE.", 118.0, -0.16, k.abril)]
+        [("LET'S MAKE", 150.0, -0.08, k.abril), ("SOMETHING", 150.0, -0.12, k.dm), ("UNREASONABLE.", 100.0, -0.14, k.abril)]
     } else {
         [("LET'S MAKE", 140.0, -0.07, k.abril), ("SOMETHING", 160.0, -0.09, k.dm), ("UNREASONABLE.", 132.0, -0.11, k.abril)]
     };

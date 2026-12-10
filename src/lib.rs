@@ -193,6 +193,7 @@ thread_local! {
     static FPS: RefCell<f32> = const { RefCell::new(60.0) };
     static DRAG: RefCell<Option<(f32, f32)>> = const { RefCell::new(None) };
     static XRAY_PICK: RefCell<Option<(Entity, String, String, f64, f32)>> = const { RefCell::new(None) };
+    static TRAIL: RefCell<Vec<Vec2>> = const { RefCell::new(Vec::new()) };
     static XRAY_SELECTED: RefCell<Option<Entity>> = const { RefCell::new(None) };
     static SHADER_SOURCE: RefCell<String> = const { RefCell::new(String::new()) };
 }
@@ -700,11 +701,29 @@ fn hud(ctx: &mut Ctx) {
     xray(ctx, &f);
     // The cursor: a turning star that blooms over anything clickable.
     let k = kit();
+    let hot = CLICKABLE.with(|c| *c.borrow());
+    // A click on nothing still answers: a few sparks, which the x-ray lists as entities.
+    if f.pressed && !hot && ctx.world.res::<Site>().intro >= 3.2 {
+        throw_sparks(ctx, f.pointer, 7, false);
+        ctx.world.res_mut::<Site>().shake += 0.12;
+    }
     if f.present && !web_touch() {
-        let hot = CLICKABLE.with(|c| *c.borrow());
         let t = f.t;
         let p = f.view.p(f.pointer);
         let s = f.view.scale;
+        // An ink trail behind the cursor, tapering as it goes.
+        let trail = TRAIL.with(|tr| {
+            let mut tr = tr.borrow_mut();
+            tr.insert(0, f.pointer);
+            tr.truncate(12);
+            tr.clone()
+        });
+        for (i, w) in trail.windows(2).enumerate() {
+            let fade = 1.0 - i as f32 / 11.0;
+            if w[0].distance(w[1]) > 0.5 {
+                line(TOP, f.view.p(w[0]), f.view.p(w[1]), 9.0 * s * fade, RED.alpha(0.75 * fade));
+            }
+        }
         let r = if hot { 30.0 } else { 18.0 } * s;
         let col = if hot { RED } else { PAPER };
         gfx::burst(TOP, p, r * 0.45, r, 5, 1.0, t * 2.0, INK);
@@ -746,7 +765,12 @@ fn xray(ctx: &mut Ctx, f: &Frame) {
         mono,
         &format!("{} entities  ·  click a row  ·  drag a number", entities.len()),
     );
-    let selected = XRAY_SELECTED.with(|s| *s.borrow());
+    // Open on something, so the first look already shows live numbers.
+    let mut selected = XRAY_SELECTED.with(|s| *s.borrow());
+    if selected.is_none_or(|e| !ctx.world.alive(e)) {
+        selected = entities.first().copied();
+        XRAY_SELECTED.with(|s| *s.borrow_mut() = selected);
+    }
     let mut y = panel.y + 84.0;
     let row_h = 26.0;
     let list_end = panel.y + panel.h * 0.42;

@@ -1,0 +1,2 @@
+[target.wasm32-unknown-unknown]
+rustflags = ["--remap-path-prefix=G:\fowlr-web=fowlr", "--remap-path-prefix=G:/fowlr-web=fowlr"]
