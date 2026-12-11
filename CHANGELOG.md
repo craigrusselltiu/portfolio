@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.2 - 2026-12-11
+
+### Fixed
+
+- Music no longer starts muted. When YouTube falls back to muted playback, the page unmutes it as the track starts and again on every click or key.
+
 ## v1.5.1 - 2026-12-11
 
 ### Changed

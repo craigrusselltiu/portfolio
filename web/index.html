@@ -225,6 +225,7 @@
       cur = i;
       show(i);
       player.setVolume(0);
+      player.unMute();
       // A track cued while the page loaded is already waiting: play it rather than reload it.
       if (i === cued) player.playVideo(); else player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
       cued = -1;
@@ -247,7 +248,12 @@
             show(want); player.setVolume(0); cued = want;
             player.cueVideoById({ videoId: id(want), startSeconds: at[id(want)] || 0 });
           },
-          onStateChange(e) { card.dataset.state = e.data; if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); } },
+          onStateChange(e) {
+            // YouTube falls back to playing muted when it thinks sound is not allowed: undo that.
+            if (e.data === YT.PlayerState.PLAYING) unmute();
+            card.dataset.state = e.data;
+            if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); }
+          },
           onError(e) {
             card.dataset.error = e.data;
             // An upload that will not play here: try the track's other upload, then move on.
@@ -263,6 +269,11 @@
       const s = document.createElement("script");
       s.src = "https://www.youtube.com/iframe_api";
       document.head.appendChild(s);
+    }
+    function unmute() {
+      if (!player || !ready || off || quiet || cur < 0) return;
+      if (player.isMuted()) player.unMute();
+      card.dataset.muted = player.isMuted();
     }
     function layout() {
       card.classList.toggle("show", !off);
@@ -280,6 +291,9 @@
     }
     addEventListener("pointerdown", first, true);
     addEventListener("keydown", first, true);
+    // Every touch or key also lifts a mute YouTube put on, since each one allows sound again.
+    addEventListener("pointerdown", unmute, true);
+    addEventListener("keydown", unmute, true);
     // Load the player as soon as the page has, so the music is ready before the first touch.
     addEventListener("load", () => { layout(); load(); }, { once: true });
     card.querySelector(".hide").addEventListener("click", () => {
