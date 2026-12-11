@@ -45,18 +45,18 @@ struct Kind {
 }
 
 const KINDS: [Kind; 12] = [
-    Kind { r: 58.0, hp: 1.0, life: 7.0, ink: 5.0, color: RED, shape: ICO },
-    Kind { r: 78.0, hp: 4.0, life: 9.0, ink: 18.0, color: PAPER, shape: CUBE },
-    Kind { r: 56.0, hp: 1.0, life: 5.5, ink: 5.0, color: CYAN, shape: COIN },
-    Kind { r: 50.0, hp: 2.0, life: 4.5, ink: 60.0, color: GOLD, shape: OCTA },
-    Kind { r: 42.0, hp: 1.0, life: 3.4, ink: 12.0, color: ORANGE, shape: TETRA },
-    Kind { r: 70.0, hp: 2.0, life: 8.0, ink: 10.0, color: VIOLET, shape: CRYSTAL },
-    Kind { r: 34.0, hp: 1.0, life: 5.0, ink: 3.0, color: VIOLET, shape: OCTA },
-    Kind { r: 58.0, hp: 2.0, life: 8.0, ink: 16.0, color: CYAN, shape: OCTA },
-    Kind { r: 54.0, hp: 2.0, life: 8.0, ink: 10.0, color: STEEL, shape: ICO },
-    Kind { r: 118.0, hp: 30.0, life: 28.0, ink: 300.0, color: RED, shape: SPIKY },
-    Kind { r: 72.0, hp: 24.0, life: 11.0, ink: 600.0, color: GOLD, shape: CHEST },
-    Kind { r: 52.0, hp: 3.0, life: 5.0, ink: 150.0, color: PAPER, shape: OCTA },
+    Kind { r: 58.0, hp: 1.0, life: 7.0, ink: 10.0, color: RED, shape: ICO },
+    Kind { r: 78.0, hp: 4.0, life: 9.0, ink: 36.0, color: PAPER, shape: CUBE },
+    Kind { r: 56.0, hp: 1.0, life: 5.5, ink: 10.0, color: CYAN, shape: COIN },
+    Kind { r: 50.0, hp: 2.0, life: 4.5, ink: 120.0, color: GOLD, shape: OCTA },
+    Kind { r: 42.0, hp: 1.0, life: 3.4, ink: 24.0, color: ORANGE, shape: TETRA },
+    Kind { r: 70.0, hp: 2.0, life: 8.0, ink: 20.0, color: VIOLET, shape: CRYSTAL },
+    Kind { r: 34.0, hp: 1.0, life: 5.0, ink: 6.0, color: VIOLET, shape: OCTA },
+    Kind { r: 58.0, hp: 2.0, life: 8.0, ink: 32.0, color: CYAN, shape: OCTA },
+    Kind { r: 54.0, hp: 2.0, life: 8.0, ink: 20.0, color: STEEL, shape: ICO },
+    Kind { r: 118.0, hp: 30.0, life: 28.0, ink: 600.0, color: RED, shape: SPIKY },
+    Kind { r: 72.0, hp: 24.0, life: 11.0, ink: 1200.0, color: GOLD, shape: CHEST },
+    Kind { r: 52.0, hp: 3.0, life: 5.0, ink: 300.0, color: PAPER, shape: OCTA },
 ];
 
 const SRC_PLAYER: u32 = 0;
@@ -136,7 +136,7 @@ impl Default for Loop {
             base_i: 0,
             lure_at: 1.1,
             lure_i: 0,
-            boss_at: 20.0,
+            boss_at: 6.0,
             chests: 0,
             meter: 0.0,
             hitstop: 0.0,
@@ -147,9 +147,9 @@ impl Default for Loop {
             atk: 0.0,
             strikes: 0,
             freeze: 0.0,
-            freeze_cd: 10.0,
+            freeze_cd: 5.0,
             slowmo: 0.0,
-            crow_cd: 6.0,
+            crow_cd: 4.0,
             overtime: false,
         }
     }
@@ -262,7 +262,7 @@ const fn sk(name: &'static str, code: &'static str, branch: u8, tier: u8, slot: 
 
 pub const SKILLS: [Skill; N] = [
     sk("THE LOOP", "", 0, 0, 0.0, &[], K_CORE, "The day you keep living. Learn the four skills on the rim of the board, then break it."),
-    sk("EDGE", "Ed", 1, 1, 0.0, &[40.0, 140.0, 450.0, 1400.0, 4200.0], K_CORE, "Every strike deals 1 more damage."),
+    sk("EDGE", "Ed", 1, 1, 0.0, &[40.0, 140.0, 450.0, 1400.0, 4200.0], K_CORE, "Every strike deals 2 more damage."),
     sk("FURY", "Fu", 1, 2, -0.5, &[220.0, 800.0, 2600.0, 8000.0], K_EDGE, "Your cursor strikes 35% faster."),
     sk("SPLASH", "Sp", 1, 2, 0.5, &[300.0, 1200.0, 4500.0], K_EDGE, "Strikes burst wider and hit everything inside."),
     sk("ONE MORE", "1M", 1, 3, -1.5, &[1200.0, 4500.0, 15000.0], K_FURY, "10% chance per level to find a weak point: triple damage, double ink."),
@@ -274,7 +274,7 @@ pub const SKILLS: [Skill; N] = [
     sk("OVERKILL", "Ok", 1, 4, 0.5, &[20000.0, 70000.0], K_CHAIN, "Damage past a kill leaps to the next mark: half of it, then all of it."),
     sk("DETONATE", "Dt", 1, 4, 1.5, &[25000.0, 80000.0], K_SHRAP, "Marks you shatter explode and hurt everything near them."),
     sk("CRIMSON MOON", "CM", 1, 5, 0.0, &[300000.0], K_ALLOUT, "Every 20th strike, a red moon cuts across the screen and hits every mark three times as hard."),
-    sk("LONGER DAY", "Ld", 2, 1, 0.0, &[30.0, 120.0, 420.0, 1500.0], K_CORE, "The day lasts 10 seconds longer."),
+    sk("LONGER DAY", "Ld", 2, 1, 0.0, &[30.0, 120.0, 420.0, 1500.0], K_CORE, "The day lasts 5 seconds longer."),
     sk("MOMENTUM", "Mo", 2, 2, -0.5, &[260.0, 1100.0, 4000.0], K_LONGER, "Combos last 50% longer before they break."),
     sk("TAPE", "Tp", 2, 2, 0.5, &[200.0, 750.0, 2800.0, 9000.0], K_LONGER, "Two more seconds of rewind every day."),
     sk("CLOCKWORK", "Cw", 2, 3, -1.5, &[1500.0, 9000.0], K_MOMENTUM, "Clock marks rise. Each adds 3 seconds to the day, then 5."),
@@ -282,7 +282,7 @@ pub const SKILLS: [Skill; N] = [
     sk("ECHO", "Ec", 2, 3, 0.5, &[1000.0, 5000.0, 20000.0], K_TAPE, "Yesterday replays beside you: a ghost strikes where you struck. One more day per level."),
     sk("DEJA VU", "Dv", 2, 3, 1.5, &[2800.0], K_TAPE, "Marks that escape come back once."),
     sk("HOURGLASS", "Hg", 2, 4, -1.5, &[18000.0, 60000.0], K_CLOCKWORK, "Each clock mark you shatter winds a second back onto the rewind tape, then two."),
-    sk("FREEZE FRAME", "Ff", 2, 4, -0.5, &[45000.0, 140000.0], K_BULLET, "Every 14 seconds time stops, and the marks hang still while you work."),
+    sk("FREEZE FRAME", "Ff", 2, 4, -0.5, &[45000.0, 140000.0], K_BULLET, "Every 8 seconds time stops, and the marks hang still while you work."),
     sk("ECHO CHAMBER", "EC", 2, 4, 0.5, &[25000.0, 90000.0], K_ECHO, "Ghosts strike twice as hard, then three times."),
     sk("RECALL", "Rc", 2, 4, 1.5, &[30000.0], K_DEJAVU, "Rewinding uses half the tape."),
     sk("OVERTIME", "OT", 2, 5, 0.0, &[320000.0], K_FREEZE, "When time runs out on a combo of 25 or more, the day goes on until the combo breaks."),
@@ -293,7 +293,7 @@ pub const SKILLS: [Skill; N] = [
     sk("HAWKEYE", "He", 3, 3, -0.5, &[3000.0], K_FLOCK, "Birds go for the richest mark on screen first."),
     sk("RAZOR", "Rz", 3, 3, 0.5, &[2500.0, 10000.0], K_TALONS, "Birds find weak points too, and more often than you."),
     sk("DIVE BOMB", "Db", 3, 3, 1.5, &[3200.0, 12000.0], K_TALONS, "Bird strikes splash onto every mark nearby."),
-    sk("MURDER", "Mu", 3, 4, -1.5, &[40000.0], K_SWIFT, "Every 15 seconds a murder of crows sweeps the screen and strikes everything."),
+    sk("MURDER", "Mu", 3, 4, -1.5, &[40000.0], K_SWIFT, "Every 7 seconds a murder of crows sweeps the screen and strikes everything."),
     sk("NEST", "Ne", 3, 4, -0.5, &[15000.0, 50000.0, 150000.0], K_HAWK, "Marks your birds shatter spill 40% more ink."),
     sk("PHOENIX", "Ph", 3, 4, 0.5, &[35000.0], K_RAZOR, "Marks your birds shatter burst into flame."),
     sk("ROC", "Ro", 3, 4, 1.5, &[50000.0], K_DIVE, "A giant bird joins the hunt: slow, and three times as strong."),
@@ -305,7 +305,7 @@ pub const SKILLS: [Skill; N] = [
     sk("SCAVENGER", "Sc", 4, 3, -0.5, &[1500.0, 6000.0], K_LURE, "Marks that escape still leave a third of their ink, then two thirds."),
     sk("JACKPOT", "Jp", 4, 3, 0.5, &[3000.0, 12000.0], K_GOLD, "Now and then a shimmering jackpot rises, worth a hundred and fifty ink."),
     sk("INTEREST", "In", 4, 3, 1.5, &[4000.0, 15000.0, 50000.0], K_GOLD, "Each day starts with 2% of your bank per level, as ink to keep."),
-    sk("GOLDEN HOUR", "GH", 4, 4, -1.5, &[30000.0], K_KING, "The last 15 seconds of the day spill double ink."),
+    sk("GOLDEN HOUR", "GH", 4, 4, -1.5, &[30000.0], K_KING, "The last 5 seconds of the day spill double ink."),
     sk("TREASURE", "Tr", 4, 4, -0.5, &[20000.0, 70000.0], K_SCAV, "A treasure chest rises once a day, then twice. Crack it open."),
     sk("MIDAS", "Md", 4, 4, 0.5, &[40000.0], K_JACK, "Weak points spill five times the ink instead of twice."),
     sk("HIGH ROLLER", "HR", 4, 4, 1.5, &[25000.0, 90000.0], K_INTEREST, "Rank bonuses are twice as big, then three times."),
@@ -447,6 +447,24 @@ struct Blast {
     color: Color,
 }
 
+/// The cursor's strike: an impact star, speed lines and bolts to everything it hit.
+struct Cut {
+    pos: Vec2,
+    age: f32,
+    rot: f32,
+    hits: Vec<Vec2>,
+}
+
+/// A spark that streaks and falls.
+struct Streak {
+    pos: Vec2,
+    vel: Vec2,
+    age: f32,
+    life: f32,
+    w: f32,
+    color: Color,
+}
+
 /// The crows' pass across the screen.
 struct Sweep {
     x: f32,
@@ -463,6 +481,8 @@ struct Fx {
     slashes: Vec<Slash>,
     chains: Vec<Chain>,
     blasts: Vec<Blast>,
+    cuts: Vec<Cut>,
+    streaks: Vec<Streak>,
     sweep: Option<Sweep>,
     moon: Option<f32>,
     inflight: f32,
@@ -514,6 +534,7 @@ thread_local! {
     static REWIND_FX: Cell<f32> = const { Cell::new(0.0) };
     static FINALE_AT: Cell<Vec2> = const { Cell::new(Vec2::ZERO) };
     static SPARK_AT: Cell<f32> = const { Cell::new(0.0) };
+    static STRUCK_AT: Cell<f32> = const { Cell::new(-10.0) };
 }
 
 fn rnd() -> f32 {
@@ -541,6 +562,30 @@ fn shock(pos: Vec2, r: f32, life: f32, color: Color, layer: Layer) {
 
 fn slash(a: Vec2, b: Vec2, width: f32, life: f32, color: Color, jag: bool) {
     FX.with(|fx| fx.borrow_mut().slashes.push(Slash { a, b, age: 0.0, life, width, color, jag }));
+}
+
+/// Throws `n` streaking sparks out of `at`.
+fn spray(at: Vec2, n: usize, speed: f32, color: Color) {
+    let r: Vec<f32> = (0..n * 3).map(|_| rnd()).collect();
+    FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        for i in 0..n {
+            let a = r[i * 3] * TAU;
+            let sp = speed * (0.3 + 0.9 * r[i * 3 + 1]);
+            fx.streaks.push(Streak {
+                pos: at,
+                vel: vec2(a.cos(), a.sin()) * sp,
+                age: 0.0,
+                life: 0.22 + 0.35 * r[i * 3 + 2],
+                w: 3.0 + 6.0 * r[i * 3 + 2],
+                color: if i % 3 == 0 { PAPER } else { color },
+            });
+        }
+        if fx.streaks.len() > 500 {
+            let k = fx.streaks.len() - 500;
+            fx.streaks.drain(..k);
+        }
+    });
 }
 
 fn blast(pos: Vec2, r: f32, dmg: f32, delay: f32, color: Color, clock: f32) {
@@ -586,7 +631,7 @@ fn lp(ctx: &Ctx) -> Loop {
 }
 
 fn damage() -> f32 {
-    1.0 + lvf(K_EDGE)
+    2.0 + 2.0 * lvf(K_EDGE)
 }
 
 fn reach() -> f32 {
@@ -595,7 +640,7 @@ fn reach() -> f32 {
 
 /// Strikes per second.
 fn rate() -> f32 {
-    2.6 * (1.0 + 0.35 * lvf(K_FURY))
+    1.15 * (1.0 + 0.35 * lvf(K_FURY))
 }
 
 fn crit_chance() -> f32 {
@@ -607,7 +652,7 @@ fn window() -> f32 {
 }
 
 fn day_length() -> f32 {
-    40.0 + 10.0 * lvf(K_LONGER)
+    15.0 + 5.0 * lvf(K_LONGER)
 }
 
 fn greed() -> f32 {
@@ -681,6 +726,11 @@ fn marks(ctx: &Ctx) -> Vec<(Entity, Mark)> {
     let mut all: Vec<(Entity, Mark)> = ctx.world.query::<&Mark>().iter().map(|(e, m)| (e, *m)).collect();
     all.sort_by_key(|(_, m)| m.id);
     all
+}
+
+/// The day's phase: IDLE, RUNNING and so on.
+pub fn phase(ctx: &Ctx) -> u32 {
+    ctx.world.res::<Loop>().phase
 }
 
 /// True while the game owns the screen and the page should not answer the pointer.
@@ -824,7 +874,7 @@ fn new_mark(stream: u32, i: u32, born: f32, id: u32, day: u32) -> Mark {
         kind,
         hp: k.hp,
         max_hp: k.hp,
-        u: 0.1 + 0.8 * h(1.1),
+        u: 0.06 + 0.78 * h(1.1),
         v: 0.24 + 0.64 * h(2.3),
         born,
         life: k.life,
@@ -853,7 +903,7 @@ fn spawn_due(ctx: &Ctx) {
             alive += 1;
         }
         l.base_i += 1;
-        l.base_at += 1.3 - 0.55 * (l.base_at / 70.0).min(1.0);
+        l.base_at += 0.8 - 0.35 * (l.base_at / 20.0).min(1.0);
     }
     let lure = lvl(K_LURE);
     if lure > 0 {
@@ -865,23 +915,23 @@ fn spawn_due(ctx: &Ctx) {
                 alive += 1;
             }
             l.lure_i += 1;
-            l.lure_at += 2.4 / lure as f32;
+            l.lure_at += 1.6 / lure as f32;
         }
     }
-    // A boss every half minute from the third day.
+    // A boss every fourteen seconds from the third day.
     if day >= 3 && l.t >= l.boss_at {
         let at = l.boss_at;
-        fresh.push(special(M_BOSS, 0.5, 0.48, at, l.next_id, 30.0 + 12.0 * day as f32, hash(at)));
+        fresh.push(special(M_BOSS, 0.5, 0.48, at, l.next_id, 12.0 + 6.0 * day as f32, hash(at)));
         l.next_id += 1;
         l.spawned += 1;
-        l.boss_at += 32.0;
+        l.boss_at += 14.0;
         sfx("boss");
     }
     // Treasure, once or twice a day.
-    let chest_times = [12.0, 38.0];
+    let chest_times = [3.5, 11.0];
     while (l.chests as usize) < (lvl(K_TREASURE) as usize).min(2) && l.t >= chest_times[l.chests as usize] {
         let at = chest_times[l.chests as usize];
-        fresh.push(special(M_CHEST, 0.25 + 0.5 * hash(at * 3.0 + day as f32), 0.4 + 0.3 * hash(at), at, l.next_id, 20.0 + 3.0 * day as f32, hash(at * 7.0)));
+        fresh.push(special(M_CHEST, 0.25 + 0.5 * hash(at * 3.0 + day as f32), 0.4 + 0.3 * hash(at), at, l.next_id, 8.0 + 2.0 * day as f32, hash(at * 7.0)));
         l.next_id += 1;
         l.chests += 1;
     }
@@ -933,7 +983,7 @@ fn strike(ctx: &mut Ctx, v: &View, e: Entity, dmg: f32, src: u32) {
                 l.slowmo = l.slowmo.max(0.5 * lvf(K_BULLET));
             }
         } else if src == SRC_PLAYER {
-            l.hitstop = l.hitstop.max(0.03);
+            l.hitstop = l.hitstop.max(0.06);
         }
         (l.combo, !was && l.meter >= 1.0)
     };
@@ -1006,7 +1056,7 @@ fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src:
         if src == SRC_BIRD {
             gain *= 1.0 + 0.4 * lvf(K_NEST);
         }
-        if lvl(K_GOLDEN) > 0 && l.length - l.t < 15.0 {
+        if lvl(K_GOLDEN) > 0 && l.length - l.t < 5.0 {
             gain *= 2.0;
         }
         if lvl(K_ALCHEMY) > 0 {
@@ -1081,7 +1131,9 @@ fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src:
         }
         fx.inflight += gain;
         fx.shocks.push(Shock { pos, r: r * 2.6, age: 0.0, life: 0.35, color: PAPER, layer: OVER });
+        fx.shocks.push(Shock { pos, r: r * 4.2, age: 0.0, life: 0.5, color, layer: OVER });
     });
+    spray(pos, if big { 60 } else { 22 }, if big { 2600.0 } else { 1900.0 }, color);
     match m.kind {
         M_CLOCK => pop(&format!("+{} SEC", if lvl(K_CLOCKWORK) >= 2 { 5 } else { 3 }), pos + vec2(0.0, -r - 30.0), 60.0, INK, Some(CYAN), -0.08, vec2(0.0, -120.0), 1.1, false),
         M_GILT | M_JACK | M_CHEST | M_BOSS => {
@@ -1223,7 +1275,7 @@ pub fn update(ctx: &mut Ctx) {
                     lm.freeze_cd -= real;
                     if lm.freeze_cd <= 0.0 {
                         lm.freeze = 1.0 + 1.0 * lvf(K_FREEZE);
-                        lm.freeze_cd = 14.0;
+                        lm.freeze_cd = 8.0;
                         stopped = true;
                     }
                 }
@@ -1254,7 +1306,7 @@ pub fn update(ctx: &mut Ctx) {
                     lm.crow_cd -= real;
                     let due = lm.crow_cd <= 0.0;
                     if due {
-                        lm.crow_cd = 15.0;
+                        lm.crow_cd = 7.0;
                     }
                     due
                 };
@@ -1450,17 +1502,7 @@ pub fn update(ctx: &mut Ctx) {
     draw_birds(ctx, &v, clock);
     draw_fx_over(ctx, &v, clock);
     if l.phase == RUNNING && f.present && !web_touch() {
-        // The strike's reach, and a sweep that fills as the next strike comes round.
-        let c = v.p(pointer);
-        let rr = (reach() + 40.0) * v.scale;
-        ring(OVER, c, rr, 2.0 * v.scale, PAPER.alpha(0.25), 40);
-        let fill = 1.0 - (l.atk * rate()).clamp(0.0, 1.0);
-        let n = (32.0 * fill) as usize;
-        for i in 0..n {
-            let a0 = -FRAC_PI_2 + i as f32 / 32.0 * TAU;
-            let a1 = -FRAC_PI_2 + (i + 1) as f32 / 32.0 * TAU;
-            line(OVER, c + vec2(a0.cos(), a0.sin()) * rr, c + vec2(a1.cos(), a1.sin()) * rr, 5.0 * v.scale, RED.alpha(0.85));
-        }
+        reticle(&v, pointer, &l, clock);
     }
 }
 
@@ -1518,12 +1560,31 @@ fn player_input(ctx: &mut Ctx, f: &Frame, t: f32, real: f32) {
     }
     CUR.with(|c| c.borrow_mut().clicks.push((t, uv)));
     set_blocked(true);
-    shock(f.pointer, reach + 30.0, 0.2, RED, OVER);
+    let clock = ctx.world.res::<Site>().clock;
+    STRUCK_AT.with(|s| s.set(clock));
+    let rot = rnd() * TAU;
+    let targets: Vec<Vec2> = hits.iter().map(|h| h.1).collect();
+    FX.with(|fx| fx.borrow_mut().cuts.push(Cut { pos: f.pointer, age: 0.0, rot, hits: targets }));
+    shock(f.pointer, reach + 150.0, 0.32, RED, OVER);
+    shock(f.pointer, reach + 70.0, 0.2, PAPER, OVER);
+    spray(f.pointer, 10, 1500.0, RED);
+    {
+        let mut s = ctx.world.res_mut::<Site>();
+        s.shake = (s.shake + 0.32).min(1.3);
+        s.aberration = s.aberration.max(0.45);
+        s.flash = s.flash.max(0.1);
+    }
+    sfx("strike");
     for (e, p) in hits {
+        // Two cuts cross on every mark struck: ink under paper under a red edge.
         let a = rnd() * PI;
-        let d = vec2(a.cos(), a.sin()) * (mark_r(0) * 1.6);
-        slash(p - d, p + d, 16.0, 0.16, PAPER, false);
-        slash(p - d * 0.8, p + d * 0.8, 5.0, 0.16, RED, false);
+        let d = vec2(a.cos(), a.sin()) * (mark_r(0) * 2.6);
+        let d2 = rotate(d, 1.75) * 0.75;
+        slash(p - d, p + d, 30.0, 0.22, INK, false);
+        slash(p - d * 0.96, p + d * 0.96, 20.0, 0.22, PAPER, false);
+        slash(p - d * 0.8, p + d * 0.8, 7.0, 0.22, RED, false);
+        slash(p - d2, p + d2, 16.0, 0.18, PAPER, false);
+        spray(p, 14, 1700.0, RED);
         strike(ctx, &v, e, damage(), SRC_PLAYER);
     }
     if moon {
@@ -1781,14 +1842,22 @@ fn start_allout(ctx: &mut Ctx) {
 }
 
 fn rank_bonus(rank: u32) -> f32 {
-    let base = [1.0, 1.0, 1.1, 1.25, 1.5][rank.min(4) as usize];
+    let base = [1.0, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5][rank.min(7) as usize];
     1.0 + (base - 1.0) * (1.0 + lvf(K_ROLLER))
 }
 
 fn end_day(ctx: &mut Ctx) {
     let mut l = lp(ctx);
+    // The S ranks want nearly every mark and a combo that hardly breaks.
     let ratio = l.kills as f32 / l.spawned.max(1) as f32;
-    l.rank = if ratio >= 0.85 {
+    let chain = l.best_combo as f32 / l.spawned.max(1) as f32;
+    l.rank = if ratio >= 0.98 && chain >= 2.5 {
+        7
+    } else if ratio >= 0.95 && chain >= 1.8 {
+        6
+    } else if ratio >= 0.9 && chain >= 1.3 {
+        5
+    } else if ratio >= 0.85 && chain >= 0.9 {
         4
     } else if ratio >= 0.65 {
         3
@@ -1875,6 +1944,17 @@ fn tick_fx(ctx: &mut Ctx, v: &View, dt: f32) {
             s.age += dt;
         }
         fx.slashes.retain(|s| s.age < s.life);
+        for c in &mut fx.cuts {
+            c.age += dt;
+        }
+        fx.cuts.retain(|c| c.age < 0.45);
+        for p in &mut fx.streaks {
+            p.age += dt;
+            p.pos += p.vel * dt;
+            p.vel *= (-5.0 * dt).exp();
+            p.vel.y += 1100.0 * dt;
+        }
+        fx.streaks.retain(|p| p.age < p.life);
         if let Some(m) = fx.moon.as_mut() {
             *m += dt;
         }
@@ -1955,6 +2035,15 @@ fn draw_fx_over(ctx: &mut Ctx, v: &View, clock: f32) {
                 line(OVER, v.p(s.a), v.p(s.a.lerp(s.b, grow)), w, s.color);
             }
         }
+        for p in &fx.streaks {
+            let k = 1.0 - p.age / p.life;
+            let a = v.p(p.pos);
+            let b = v.p(p.pos - p.vel * 0.045);
+            line(OVER, a, b, p.w * k * v.scale + 1.0, p.color.alpha(k.sqrt()));
+        }
+        for c in &fx.cuts {
+            draw_cut(v, c, clock);
+        }
         (fx.sweep.as_ref().map(|s| s.x), fx.moon)
     });
     // The crows: a ragged wall of wings with a dark wake.
@@ -1997,6 +2086,94 @@ fn draw_fx_over(ctx: &mut Ctx, v: &View, clock: f32) {
             line(TOP, w[0], w[1], 8.0 * v.scale, PAPER.alpha(fade));
         }
     }
+}
+
+/// The strike, drawn at the cursor: a jagged star punched out of the page, speed lines
+/// thrown outward, and flickering bolts to every mark it struck.
+fn draw_cut(v: &View, c: &Cut, clock: f32) {
+    let k = c.age / 0.45;
+    let p = v.p(c.pos);
+    let s = v.scale;
+    // The star: fast out, then it shrinks away.
+    let ks = (c.age / 0.24).min(1.0);
+    if ks < 1.0 {
+        let grow = ease_out_expo((ks * 3.0).min(1.0)) * (1.0 - ease_in_out(ks));
+        let r = 150.0 * grow * s;
+        burst(OVER, p, r * 0.42, r * 1.15, 9, c.rot * 7.0, c.rot, INK);
+        burst(OVER, p, r * 0.36, r * 0.95, 9, c.rot * 7.0, c.rot, RED);
+        burst(OVER, p, r * 0.2, r * 0.55, 7, c.rot * 3.0, c.rot + 0.4, PAPER);
+    }
+    // Speed lines.
+    for i in 0..16 {
+        let a = c.rot + i as f32 / 16.0 * TAU + (hash(c.rot + i as f32) - 0.5) * 0.3;
+        let d = vec2(a.cos(), a.sin());
+        let long = 0.6 + 0.8 * hash(c.rot * 3.0 + i as f32);
+        let r0 = (50.0 + 380.0 * ease_out_expo(k)) * s;
+        let r1 = r0 + (140.0 * long * (1.0 - k)) * s;
+        let w = (if i % 2 == 0 { 9.0 } else { 5.0 }) * (1.0 - k) * s;
+        line(OVER, p + d * r0, p + d * r1, w, if i % 3 == 0 { RED } else { PAPER }.alpha(1.0 - k));
+    }
+    // Bolts to the marks struck, flickering.
+    if c.age < 0.16 {
+        let fade = 1.0 - c.age / 0.16;
+        for (j, h) in c.hits.iter().enumerate() {
+            let q = v.p(*h);
+            let d = (q - p).normalize_or_zero();
+            let side = vec2(-d.y, d.x);
+            let n = 7;
+            let mut prev = p;
+            for i in 1..=n {
+                let at = p.lerp(q, i as f32 / n as f32);
+                let jit = if i == n { 0.0 } else { (hash(i as f32 * 1.7 + j as f32 + (clock * 40.0).floor()) - 0.5) * 70.0 * s };
+                let at = at + side * jit;
+                line(OVER, prev, at, 12.0 * fade * s, RED.alpha(fade));
+                line(OVER, prev, at, 4.0 * fade * s, PAPER.alpha(fade));
+                prev = at;
+            }
+        }
+    }
+}
+
+/// The cursor's reticle: a ring that fills, and three fangs that close in as the next
+/// strike charges, kicked back out when it lands.
+fn reticle(v: &View, pointer: Vec2, l: &Loop, clock: f32) {
+    let c = v.p(pointer);
+    let s = v.scale;
+    let charge = 1.0 - (l.atk * rate()).clamp(0.0, 1.0);
+    let ready = charge >= 1.0;
+    let kick = 1.0 - ((clock - STRUCK_AT.with(|t| t.get())) / 0.25).clamp(0.0, 1.0);
+    let pulse = if ready { 1.0 + (clock * 16.0).sin() * 0.05 } else { 1.0 };
+    let rr = (reach() + 44.0) * s * (1.0 + 0.45 * ease_out_expo(kick)) * pulse;
+    ring(OVER, c, rr, 2.0 * s, PAPER.alpha(0.25 + 0.3 * kick), 48);
+    let n = (40.0 * charge) as usize;
+    let w = (3.0 + 5.0 * charge) * s;
+    for i in 0..n {
+        let a0 = -FRAC_PI_2 + i as f32 / 40.0 * TAU;
+        let a1 = -FRAC_PI_2 + (i + 1) as f32 / 40.0 * TAU;
+        line(OVER, c + vec2(a0.cos(), a0.sin()) * rr, c + vec2(a1.cos(), a1.sin()) * rr, w, RED.alpha(0.55 + 0.4 * charge));
+    }
+    let close = ease_in_out(charge);
+    let spin = clock * 1.2 + charge * charge * PI * 1.5;
+    for i in 0..3 {
+        let a = spin + i as f32 / 3.0 * TAU;
+        let d = vec2(a.cos(), a.sin());
+        let side = vec2(-d.y, d.x);
+        let dist = rr * (2.1 - 1.1 * close);
+        let tip = c + d * (dist - 18.0 * s);
+        let b0 = c + d * (dist + 26.0 * s) + side * 15.0 * s;
+        let b1 = c + d * (dist + 26.0 * s) - side * 15.0 * s;
+        let o = vec2(4.0, 4.0) * s;
+        poly(OVER, &[tip + o, b0 + o, b1 + o], INK.alpha(0.8));
+        poly(OVER, &[tip, b0, b1], if ready { PAPER } else { RED }.alpha(0.5 + 0.5 * close));
+    }
+    if ready {
+        for i in 0..4 {
+            let a = i as f32 * FRAC_PI_2 + clock * 3.0;
+            let d = vec2(a.cos(), a.sin());
+            line(OVER, c + d * 8.0 * s, c + d * 20.0 * s, 4.0 * s, RED);
+        }
+    }
+    disc(OVER, c, 5.0 * s * (1.0 + kick), PAPER, 12);
 }
 
 fn eyes(v: &View, p: Vec2, r: f32, look: Vec2, alpha: f32, angry: bool, white: Color) {
@@ -2424,7 +2601,7 @@ fn launcher(ctx: &mut Ctx, f: &Frame) {
     let big = if sv.days == 0 { "PLAY".to_string() } else { format!("DAY  {:02}", sv.days + 1) };
     let bt = Txt::new(TOPTEXT, k.abril, if por { 64.0 } else { 52.0 }, PAPER).anchor(0.0, 0.5).shear(-0.12);
     ptext(ctx, v, &pp, vec3(es * 0.9, -ph * 0.12, -4.0), bt, &big, vec3(0.6, 0.8, 2.5), 5, if hot { INK } else { RED });
-    let sub = if sv.days == 0 { "40-SECOND TIME LOOP  [L]" } else { "THE SAME DAY AGAIN  [L]" };
+    let sub = if sv.days == 0 { "15-SECOND TIME LOOP  [L]" } else { "THE SAME DAY AGAIN  [L]" };
     let st = Txt::new(TOPTEXT, k.monob, if por { 19.0 } else { 14.0 }, if hot { PAPER } else { GOLD }).anchor(0.0, 0.5);
     ptext(ctx, v, &pp, vec3(es * 0.95, ph * 0.3, -4.0), st, sub, Vec3::ZERO, 0, INK);
     // The emblem over the plate's end.
@@ -2672,7 +2849,7 @@ fn timeup(ctx: &mut Ctx, f: &Frame, l: &Loop) {
 }
 
 fn rank_name(r: u32) -> &'static str {
-    ["-", "C", "B", "A", "S"][r.min(4) as usize]
+    ["-", "C", "B", "A", "S", "S+", "SS", "SSS"][r.min(7) as usize]
 }
 
 fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
@@ -2738,23 +2915,34 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     if pt > rs {
         if stage < 10 {
             STAGE.with(|s| s.set(10));
-            sfx("rank");
+            sfx(if l.rank >= 5 { "rankup" } else { "rank" });
             let mut s = ctx.world.res_mut::<Site>();
-            s.shake = 1.0;
-            s.flash = 0.3;
+            s.shake = if l.rank >= 5 { 1.5 } else { 1.0 };
+            s.flash = if l.rank >= 6 { 0.8 } else { 0.3 };
             s.aberration = 1.0;
+            drop(s);
+            if l.rank >= 4 {
+                throw_sparks(ctx, rank_at, 10 * (l.rank as usize - 2), true);
+                spray(rank_at, 12 * l.rank as usize, 1900.0, GOLD);
+            }
         }
         let e = (pt - rs) / 0.25;
         let sc = 1.0 + (1.0 - ease_out_back(e)) * 2.0;
         let rr = if por { 180.0 } else { 200.0 };
+        if l.rank >= 5 {
+            // The high ranks get a second, gold crown of spikes turning the other way.
+            let n = 10 + 4 * (l.rank as usize - 4);
+            burst(TOP, v.p(rank_at), rr * 0.9 * sc * v.scale, rr * (1.45 + 0.08 * l.rank as f32) * sc * v.scale, n, 9.0, -pt * 0.35, GOLD);
+        }
         burst(TOP, v.p(rank_at), rr * 0.75 * sc * v.scale, rr * 1.25 * sc * v.scale, 14, 5.0, pt * 0.2, RED);
         disc(TOP, v.p(rank_at), rr * 0.82 * sc * v.scale, INK, 40);
         ring(TOP, v.p(rank_at), rr * 0.74 * sc * v.scale, 6.0 * v.scale, PAPER, 40);
         // The letter is stamped down: it falls from edge-on and rocks as it lands.
-        let lt = Txt::new(TOPTEXT, k.abril, rr * 1.5, if l.rank == 4 { GOLD } else { PAPER }).anchor(0.5, 0.5).scale(sc);
+        let fit = [1.0, 1.0, 1.0, 1.0, 1.0, 0.72, 0.72, 0.56][l.rank.min(7) as usize];
+        let lt = Txt::new(TOPTEXT, k.abril, rr * 1.5 * fit, if l.rank >= 4 { GOLD } else { PAPER }).anchor(0.5, 0.5).scale(sc);
         let rock = (pt * 2.0).sin() * 0.12;
         let lp = Persp::new(rank_at + vec2(0.0, -8.0), rock - 0.2, (1.0 - ease_out_back(e.min(1.0))) * 1.3 + 0.1, -0.15);
-        ptext(ctx, v, &lp, Vec3::ZERO, lt, rank_name(l.rank), vec3(2.0, 2.5, 9.0), 8, if l.rank == 4 { RED } else { DEEP });
+        ptext(ctx, v, &lp, Vec3::ZERO, lt, rank_name(l.rank), vec3(2.0, 2.5, 9.0), 8, if l.rank >= 4 { RED } else { DEEP });
         text(ctx, v, rank_at + vec2(0.0, -rr * 1.15 * sc), Txt::new(TOPTEXT, k.anton, 40.0, PAPER).anchor(0.5, 0.5).rot(-0.05), "RANK");
     }
     // The ink, counted into the bank.
@@ -2781,7 +2969,7 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
             let y = vis.y + vis.h - 420.0;
             (Rect::new(60.0, y, 960.0, 110.0), Rect::new(60.0, y + 130.0, 960.0, 110.0), Rect::new(60.0, y + 260.0, 960.0, 90.0))
         } else {
-            (Rect::new(1080.0, 900.0, 400.0, 84.0), Rect::new(1500.0, 900.0, 370.0, 84.0), Rect::new(110.0, 930.0, 260.0, 64.0))
+            (Rect::new(860.0, 900.0, 400.0, 84.0), Rect::new(1280.0, 900.0, 370.0, 84.0), Rect::new(110.0, 930.0, 260.0, 64.0))
         };
         let off = (1.0 - be) * 400.0;
         let bs = if por { 44.0 } else { 34.0 };
@@ -3322,7 +3510,7 @@ pub fn tree(ctx: &mut Ctx, f: &Frame) {
     text(ctx, v, vec2(if por { 60.0 } else { 64.0 }, if por { vis.y + 450.0 } else { 300.0 }), Txt::new(TEXT, k.monob, if por { 19.0 } else { 14.0 }, PAPER.alpha(0.45)), hint);
 
     // The next day.
-    let nr = if por { Rect::new(60.0, vis.y + vis.h - 200.0, 960.0, 110.0) } else { Rect::new(1460.0, 968.0, 410.0, 84.0) };
+    let nr = if por { Rect::new(60.0, vis.y + vis.h - 200.0, 960.0, 110.0) } else { Rect::new(1250.0, 968.0, 410.0, 84.0) };
     let label = format!("BEGIN DAY {}  [L]", sv.days + 1);
     if button(ctx, f, nr, &label, if por { 46.0 } else { 32.0 }, true, None, (SHAPE, TEXT)) {
         begin(ctx);

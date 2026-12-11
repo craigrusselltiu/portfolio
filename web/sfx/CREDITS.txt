@@ -1,0 +1,8 @@
+Sound effects, all CC0 (public domain):
+
+- Kenney (www.kenney.nl): Impact Sounds, Interface Sounds, UI Audio, Sci-fi Sounds,
+  Digital Audio, RPG Audio, Music Jingles.
+- rubberduck (opengameart.org): 80 CC0 RPG SFX, 100 CC0 SFX, 100 CC0 SFX #2.
+- artisticdude (opengameart.org): RPG Sound Pack.
+
+Trimmed, normalised and converted to mono mp3 for the site.

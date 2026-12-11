@@ -32,12 +32,36 @@
   #fallback li { break-inside: avoid; margin: 0 0 1.4em; }
   #fallback a { color: var(--paper); font-weight: 800; text-decoration: none; border-bottom: 3px solid var(--red); }
   #fallback p { margin: .2em 0 0; opacity: .75; max-width: 55ch; }
+  #music { position: fixed; right: 18px; bottom: 58px; width: 200px; z-index: 1; transform: translateX(calc(100% + 60px)) rotate(-3deg); transition: transform .5s cubic-bezier(.2, 1.4, .4, 1); font: 900 12px/1.1 system-ui, sans-serif; }
+  #music.show { transform: rotate(-3deg); }
+  #music::before { content: ""; position: absolute; inset: -10px -10px -12px -14px; background: var(--ink); clip-path: polygon(4% 0, 100% 2%, 97% 100%, 0 96%); z-index: -1; box-shadow: 0 0 0 3px var(--paper); }
+  #music::after { content: ""; position: absolute; inset: -16px -4px -4px -20px; background: var(--red); clip-path: polygon(0 3%, 96% 0, 100% 97%, 3% 100%); z-index: -2; }
+  #music .tag { display: inline-block; background: var(--red); color: var(--ink); padding: 3px 8px; margin: 0 0 6px -4px; letter-spacing: .14em; transform: skewX(-12deg); }
+  #music .jacket { width: 200px; height: 200px; background: #000; }
+  #music .jacket iframe { display: block; }
+  #music .title { margin-top: 7px; font: 900 italic 17px/1.05 Georgia, serif; color: var(--paper); letter-spacing: -.01em; }
+  #music .by { margin-top: 3px; font: 700 9px/1.2 ui-monospace, monospace; letter-spacing: .12em; color: var(--cyan); }
+  #music .hide, #mopen { cursor: pointer; border: 0; font: 900 11px/1 ui-monospace, monospace; letter-spacing: .16em; }
+  #music .hide { position: absolute; right: -4px; top: -2px; background: var(--paper); color: var(--ink); padding: 4px 7px; transform: skewX(-12deg); }
+  #music .hide:hover, #mopen:hover { background: var(--red); color: var(--paper); }
+  #mopen { position: fixed; right: 18px; bottom: 58px; z-index: 1; display: none; background: var(--paper); color: var(--ink); padding: 8px 12px; transform: rotate(-3deg) skewX(-12deg); box-shadow: 4px 4px 0 var(--red); }
+  #mopen.show { display: block; }
+  @media (max-width: 700px), (max-height: 520px) { #music { right: 12px; bottom: 96px; transform-origin: bottom right; } #music.show { transform: rotate(-3deg); } #mopen { bottom: 96px; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
 <body>
 <canvas id="stage" tabindex="0" aria-label="Interactive portfolio of Craig Russell Tiu"></canvas>
 <div id="load"><div class="slash"></div><div class="word">LOADING</div><div class="pct">0%</div></div>
+
+<aside id="music" aria-label="Music">
+  <div class="tag">NOW PLAYING</div>
+  <div class="jacket"><div id="yt"></div></div>
+  <div class="title"></div>
+  <div class="by">PERSONA 5 OST &middot; ATLUS SOUND TEAM</div>
+  <button class="hide" type="button">HIDE</button>
+</aside>
+<button id="mopen" type="button">MUSIC</button>
 
 <main id="fallback">
   <h1>CRAIG RUSSELL <span>TIU</span></h1>
@@ -67,71 +91,94 @@
   const hashPage = PAGES.indexOf(location.hash.slice(1));
   const touch = matchMedia("(pointer: coarse)").matches;
 
-  // ------------------------------------------------------------ sound, synthesised
-  let audio = null, muted = false, lastTick = 0;
-  function wake() {
-    if (!audio) { try { audio = new AudioContext(); } catch { return; } }
-    if (audio.state === "suspended") audio.resume();
-  }
+  // ------------------------------------------------------------ sound: recorded CC0 one-shots
+  // Kenney and OpenGameArt packs (see sfx/CREDITS.txt), layered and pitched at play time,
+  // through a compressor and a touch of room.
+  const SFX = ["air", "airlong", "bell0", "bell1", "bell2", "blade0", "blade1", "blade2", "boom0", "boom1", "boom2", "boom3", "boom4",
+    "click1", "click2", "cloth0", "cloth1", "cloth2", "cloth3", "coin0", "coin1", "coin2", "coin3", "confirm0", "confirm1", "confirm2", "confirm3",
+    "error0", "error1", "fire0", "fire1", "fire2", "force", "gem0", "gem1", "gem2", "gem3", "glass0", "glass1", "glass2", "glass3", "glass4",
+    "glassl0", "glassl1", "glassl2", "glitch0", "glitch1", "glitch2", "glitch3", "gong0", "gong1", "hitj0", "hitj4", "hitj11", "hitj15",
+    "lowboom", "phaser", "plate0", "plate1", "plate2", "power", "punch0", "punch1", "punch2", "punch3", "punch4", "roar0", "roar1", "roar2",
+    "roll0", "roll1", "roll2", "roll3", "sax0", "sax1", "sax3", "sax5", "sax7", "scroll0", "scroll1", "scroll2", "select0", "select1", "select2", "select3",
+    "slam0", "slam1", "slam2", "slam3", "soft0", "soft1", "soft2", "suck", "swing0", "swing1", "swing2", "thud0", "thud1", "thud2", "thud3", "thud4",
+    "toggle", "zap"];
+  let audio = null, bus = null, muted = false;
+  const bufs = {};
+  try {
+    audio = new AudioContext();
+    const comp = audio.createDynamicsCompressor();
+    comp.threshold.value = -16; comp.knee.value = 8; comp.ratio.value = 4; comp.attack.value = 0.002; comp.release.value = 0.18;
+    const master = audio.createGain(); master.gain.value = 0.9;
+    bus = audio.createGain();
+    // A short room: decaying noise as the impulse, mixed in quietly.
+    const len = audio.sampleRate * 0.9, ir = audio.createBuffer(2, len, audio.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+    const room = audio.createConvolver(); room.buffer = ir;
+    const wet = audio.createGain(); wet.gain.value = 0.16;
+    bus.connect(comp); bus.connect(room).connect(wet).connect(comp);
+    comp.connect(master).connect(audio.destination);
+    for (const n of SFX) fetch("sfx/" + n + ".mp3").then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(d => { bufs[n] = d; }).catch(() => {});
+  } catch { audio = null; }
+  function wake() { if (audio && audio.state === "suspended") audio.resume(); }
   addEventListener("pointerdown", wake, { capture: true });
   addEventListener("keydown", wake, { capture: true });
-  function noise(len) {
-    const b = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
-    const d = b.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const s = audio.createBufferSource(); s.buffer = b; return s;
+  const last = {};
+  // One of a family of variants, never the same one twice running.
+  function pick(base, n) {
+    if (n <= 1) return base;
+    let i = Math.floor(Math.random() * n);
+    if (i === last[base]) i = (i + 1) % n;
+    last[base] = i;
+    return base + i;
   }
-  function env(node, t, peak, len) {
-    const g = audio.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    node.connect(g).connect(audio.destination);
-    return g;
-  }
-  function tone(type, f0, f1, len, peak, at = 0) {
-    const t = audio.currentTime + at, o = audio.createOscillator();
-    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
-    env(o, t, peak, len); o.start(t); o.stop(t + len + 0.02);
-  }
-  function hiss(len, peak, from, to, q = 1) {
-    const t = audio.currentTime, n = noise(len), f = audio.createBiquadFilter();
-    f.type = "bandpass"; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + len);
-    n.connect(f); env(f, t, peak, len); n.start(t);
+  function smp(name, vol = 1, rate = 1, at = 0, jitter = 0.05) {
+    const b = bufs[name];
+    if (!b) return;
+    const s = audio.createBufferSource(), g = audio.createGain();
+    s.buffer = b;
+    s.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * jitter);
+    g.gain.value = vol;
+    s.connect(g).connect(bus);
+    s.start(audio.currentTime + at);
   }
   const gates = {};
   function gate(name, ms) { const n = performance.now(); if (n - (gates[name] || 0) < ms) return false; gates[name] = n; return true; }
+  // Hits landing close together climb in pitch, so a long combo sings.
+  let heat = 0, heatAt = 0;
+  function climb() { const n = performance.now(); heat = n - heatAt < 1700 ? Math.min(heat + 1, 16) : 0; heatAt = n; return 1 + heat * 0.028; }
   const SOUNDS = {
-    tick() { const n = performance.now(); if (n - lastTick < 45) return; lastTick = n; tone("square", 1900, 1300, 0.035, 0.04); },
-    select() { tone("square", 660, 660, 0.06, 0.05); tone("square", 990, 990, 0.09, 0.05, 0.05); },
-    slam() { tone("sine", 140, 40, 0.35, 0.5); hiss(0.25, 0.25, 3000, 400, 0.7); },
-    whoosh() { hiss(0.45, 0.22, 300, 4000, 1.2); },
-    rewind() { hiss(0.12, 0.05, 2000, 4000, 4); },
-    shader() { tone("sawtooth", 220, 880, 0.25, 0.05); },
-    hit() { if (!gate("hit", 30)) return; hiss(0.07, 0.14, 2600, 900, 1.5); tone("square", 220, 90, 0.07, 0.05); },
-    crit() { tone("square", 1320, 1320, 0.08, 0.06); tone("square", 1760, 1760, 0.16, 0.06, 0.07); tone("sine", 130, 40, 0.3, 0.45); },
-    kill() { if (!gate("kill", 25)) return; hiss(0.2, 0.16, 7000, 1500, 0.8); tone("triangle", 900, 260, 0.12, 0.07); },
-    coin() { if (!gate("coin", 40)) return; tone("square", 2300 + Math.random() * 700, 2800, 0.035, 0.02); },
-    gold() { [1568, 2093, 2637].forEach((f, i) => tone("triangle", f, f, 0.12, 0.05, i * 0.05)); },
-    combo() { tone("square", 880, 880, 0.05, 0.05); tone("square", 1175, 1175, 0.05, 0.05, 0.05); tone("square", 1760, 1760, 0.12, 0.05, 0.1); },
-    ready() { tone("sawtooth", 300, 1200, 0.35, 0.05); },
-    slash() { if (!gate("slash", 20)) return; hiss(0.12, 0.2, 9000, 2000, 2); },
-    allout() { hiss(0.9, 0.3, 200, 7000, 0.7); tone("sawtooth", 70, 420, 0.7, 0.14); tone("square", 660, 660, 0.1, 0.06, 0.3); tone("square", 990, 990, 0.25, 0.06, 0.4); },
-    reset() { hiss(1.5, 0.22, 5000, 200, 1); tone("sine", 600, 60, 1.5, 0.16); },
-    boom() { if (!gate("boom", 60)) return; tone("sine", 110, 28, 0.55, 0.55); hiss(0.45, 0.3, 2600, 160, 0.8); },
-    stop() { tone("square", 1568, 1568, 0.07, 0.05); tone("sine", 240, 40, 0.9, 0.35); hiss(0.7, 0.14, 9000, 400, 1); },
-    moon() { tone("sawtooth", 260, 52, 0.7, 0.1); hiss(0.6, 0.28, 400, 7000, 0.9); },
-    crow() { [0, 0.08, 0.16, 0.26].forEach(d => tone("sawtooth", 950, 480, 0.09, 0.035, d)); hiss(0.7, 0.14, 1800, 500, 1); },
-    boss() { tone("sawtooth", 55, 55, 0.9, 0.12); tone("sawtooth", 58, 58, 0.9, 0.1); tone("sine", 90, 30, 1.0, 0.5); },
-    rank() { tone("sine", 90, 30, 0.5, 0.6); hiss(0.3, 0.3, 1500, 200, 0.6); },
-    buy() { [523, 659, 784, 1047].forEach((f, i) => tone("square", f, f, 0.12, 0.045, i * 0.06)); tone("sine", 160, 50, 0.35, 0.4); },
-    deny() { tone("sawtooth", 140, 110, 0.18, 0.08); tone("sawtooth", 147, 115, 0.18, 0.06); },
-    day() { tone("sine", 70, 35, 0.6, 0.5); hiss(0.5, 0.2, 400, 3000, 1); tone("square", 784, 784, 0.12, 0.04, 0.22); tone("square", 1175, 1175, 0.2, 0.04, 0.32); },
-    beat() { tone("sine", 75, 45, 0.14, 0.45); tone("sine", 75, 45, 0.14, 0.32, 0.17); },
-    ghost() { if (!gate("ghost", 40)) return; tone("sine", 1400, 700, 0.12, 0.03); },
-    finale() { [262, 330, 392, 523, 659].forEach(f => tone("sawtooth", f, f * 1.01, 2.6, 0.035)); hiss(2.0, 0.25, 200, 8000, 0.5); tone("sine", 60, 30, 1.6, 0.6); },
-    mute() { muted = true; },
-    unmute() { muted = false; tone("square", 990, 990, 0.06, 0.05); },
+    tick() { if (gate("tick", 45)) smp(pick("roll", 4), 0.32, 1.1); },
+    select() { smp(pick("select", 2), 0.6); smp("click1", 0.4, 0.8); },
+    slam() { smp(pick("slam", 4), 0.8, 0.9); smp(pick("punch", 5), 0.7, 0.8); },
+    whoosh() { smp("airlong", 0.55, 1.1); },
+    rewind() { if (gate("rewind", 650)) { smp(pick("scroll", 3), 0.5, 0.75); smp("suck", 0.25, 1.6); } },
+    shader() { smp("zap", 0.45); },
+    strike() { smp(pick("swing", 3), 1.0, 0.95); smp(pick("blade", 3), 0.4, 1.15); smp("air", 0.35, 1.25); },
+    hit() { if (gate("hit", 30)) { const r = climb(); smp(pick("punch", 5), 0.85, r); smp(pick("thud", 5), 0.4, r * 1.4); } },
+    crit() { smp(pick("plate", 3), 0.9, 1.0); smp("bell2", 0.35, 1.6); smp(pick("punch", 5), 0.9, 0.7); smp("glitch0", 0.5, 0.8); },
+    kill() { if (gate("kill", 25)) { smp(pick("glass", 5), 0.75, 0.85 + heat * 0.02, 0, 0.12); smp(pick("glassl", 3), 0.35, 1.3, 0.02); } },
+    coin() { if (gate("coin", 55)) smp(pick("coin", 3), 0.22, 1.35, 0, 0.12); },
+    gold() { smp(pick("gem", 4), 0.8); smp(pick("coin", 3), 0.5, 1.1, 0.05); },
+    combo() { smp("hitj0", 0.6); },
+    ready() { smp("force", 0.55); smp("power", 0.5, 1, 0.12); },
+    slash() { if (gate("slash", 22)) smp(pick("blade", 3), 0.55, 1.1, 0, 0.1); },
+    allout() { smp("hitj15", 0.7); smp("airlong", 0.7, 0.8); smp("lowboom", 0.7, 1, 0.25); },
+    reset() { smp("suck", 0.9); smp("bell1", 0.35, 0.7); },
+    boom() { if (gate("boom", 60)) { smp(pick("boom", 5), 0.75, 1, 0, 0.1); smp(pick("soft", 3), 0.6, 0.7); } },
+    stop() { smp("bell0", 0.8); smp("suck", 0.35, 1.4); smp("glassl0", 0.4, 0.6); },
+    moon() { smp("lowboom", 0.8); smp(pick("fire", 3), 0.7, 0.9); smp("airlong", 0.5, 0.7); },
+    crow() { [0, 0.06, 0.13, 0.21, 0.3].forEach(d => smp(pick("cloth", 4), 0.5, 1.4, d, 0.15)); smp("airlong", 0.4, 1.3); },
+    boss() { smp(pick("roar", 3), 0.8, 0.75); smp("lowboom", 0.6, 0.9); },
+    rank() { smp(pick("slam", 4), 1.0, 0.8); smp(pick("punch", 5), 0.9, 0.6); },
+    rankup() { smp("gong0", 0.8); smp(pick("slam", 4), 1.0, 0.8); smp("sax3", 0.6, 1, 0.15); },
+    buy() { smp(pick("confirm", 4), 0.6); smp(pick("coin", 3), 0.45, 1.1, 0.04); smp(pick("soft", 3), 0.4, 1.2); },
+    deny() { smp("error0", 0.5); },
+    day() { smp("sax1", 0.5); smp(pick("slam", 4), 0.55, 1.1); },
+    beat() { smp(pick("soft", 3), 0.6, 0.8); smp(pick("soft", 3), 0.45, 0.8, 0.17); },
+    ghost() { if (gate("ghost", 40)) smp(pick("glitch", 4), 0.3, 1.2); },
+    finale() { smp("sax7", 0.7); smp("gong1", 0.7); smp("lowboom", 0.6); },
+    mute() { muted = true; music.mute(true); },
+    unmute() { muted = false; music.mute(false); smp("toggle", 0.6); },
   };
   function play(name) {
     if (name === "mute" || name === "unmute") return SOUNDS[name]();
@@ -139,14 +186,124 @@
     (SOUNDS[name] || (() => {}))();
   }
 
+  // ------------------------------------------------------------ music: the official uploads
+  // The Persona 5 soundtrack plays from its official YouTube uploads, in a player that stays
+  // on screen. Each part of the site has its track; each track resumes where it left off.
+  const TRACKS = [
+    { ids: ["azNG-AU0eGg", "7mx87gYF6ts"], title: "WAKE UP, GET UP, GET OUT THERE" },
+    { ids: ["ZNGqBDRJgvo"], title: "LAST SURPRISE" },
+    { ids: ["w7Cm74nDhac", "U2Qd9TRY1Ro"], title: "BENEATH THE MASK" },
+    { ids: ["2AWc3DRmj1U", "wPaCgNDwqqs"], title: "LIFE WILL CHANGE" },
+  ];
+  const music = (() => {
+    const card = document.getElementById("music"), open = document.getElementById("mopen");
+    const title = card.querySelector(".title");
+    let player = null, ready = false, want = 0, cur = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
+    // Phones start with the player folded away: it would cover too much of a small screen.
+    const stored = localStorage.getItem("fowlr-music");
+    let off = stored === "off" || (touch && stored !== "on");
+    const at = {}, alt = TRACKS.map(() => 0);
+    const VOL = 38;
+    function fade(to, ms, then) {
+      clearInterval(fadeTimer);
+      if (!player || !ready || ms <= 0) { if (player && ready) player.setVolume(to); then && then(); return; }
+      const from = player.getVolume(), t0 = performance.now();
+      fadeTimer = setInterval(() => {
+        const k = Math.min(1, (performance.now() - t0) / ms);
+        player.setVolume(from + (to - from) * k);
+        if (k >= 1) { clearInterval(fadeTimer); then && then(); }
+      }, 30);
+    }
+    function id(i) { return TRACKS[i].ids[alt[i]]; }
+    function show(i) { title.textContent = TRACKS[i].title; }
+    function start(i) {
+      if (!ready || off) return;
+      if (cur >= 0) at[id(cur)] = player.getCurrentTime();
+      cur = i;
+      show(i);
+      player.setVolume(0);
+      player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
+      if (!quiet) fade(VOL, 1400);
+    }
+    function sync() {
+      if (!ready || off || !on) return;
+      if (want !== cur) fade(0, cur < 0 ? 0 : 500, () => start(want));
+    }
+    function boot() {
+      if (player || off) return;
+      player = new YT.Player("yt", {
+        width: 200, height: 200, host: "https://www.youtube-nocookie.com",
+        playerVars: { playsinline: 1, rel: 0, controls: 1, disablekb: 1, fs: 0, iv_load_policy: 3 },
+        events: {
+          onReady() { ready = true; sync(); },
+          onStateChange(e) { card.dataset.state = e.data; if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); } },
+          onError(e) {
+            card.dataset.error = e.data;
+            // An upload that will not play here: try the track's other upload, then move on.
+            if (cur < 0) return;
+            if (alt[cur] + 1 < TRACKS[cur].ids.length) { alt[cur]++; const i = cur; cur = -1; start(i); }
+          },
+        },
+      });
+    }
+    function load() {
+      if (off || window.YT && window.YT.Player) return boot();
+      window.onYouTubeIframeAPIReady = boot;
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      document.head.appendChild(s);
+    }
+    function layout() {
+      card.classList.toggle("show", !off);
+      open.classList.toggle("show", off);
+    }
+    // The first touch or key starts it: browsers only let sound play after one.
+    function first() {
+      if (on) return;
+      on = true;
+      removeEventListener("pointerdown", first, true);
+      removeEventListener("keydown", first, true);
+      layout();
+      load();
+      sync();
+    }
+    addEventListener("pointerdown", first, true);
+    addEventListener("keydown", first, true);
+    card.querySelector(".hide").addEventListener("click", () => {
+      off = true; localStorage.setItem("fowlr-music", "off");
+      if (player && ready) { at[id(cur)] = player.getCurrentTime(); player.stopVideo(); }
+      cur = -1; layout();
+    });
+    open.addEventListener("click", () => {
+      off = false; localStorage.setItem("fowlr-music", "on");
+      layout();
+      if (player) sync(); else load();
+    });
+    return {
+      // Leaving a day waits a few seconds, so a quick restart does not flip the track.
+      mood(m) {
+        const now = performance.now();
+        if (m === 1 || m === 3 || m === 2) calmSince = 0;
+        let next = m;
+        if (m === 0 && cur === 1) {
+          if (!calmSince) calmSince = now;
+          if (now - calmSince < 6000) next = 1;
+        }
+        if (next !== want) { want = next; sync(); }
+      },
+      mute(q) { quiet = q; if (player && ready) fade(q ? 0 : VOL, 400); },
+    };
+  })();
+
   // ------------------------------------------------------------ the bridge the game calls
   let link = "", tapAt = 0;
   window.__site = {
     flags: { skipIntro: params.has("skip") || hashPage > 0, bot: params.has("bot"), rich: params.has("rich") },
     page: hashPage > 0 ? hashPage : null,
     touch,
-    frame(l, sounds, hot) {
+    frame(l, sounds, hot, mood) {
       link = l;
+      music.mood(mood);
       // A quick tap can end before the game has seen it; open what it lands on next frame,
       // still inside the tap's user activation.
       if (tapAt && l && performance.now() - tapAt < 400) { tapAt = 0; window.open(l, "_blank", "noopener"); }

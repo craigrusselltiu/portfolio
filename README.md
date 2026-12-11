@@ -17,10 +17,11 @@ page apart from the canvas, a loader and a plain fallback for browsers without W
 ## The Loop
 
 An optional time-loop game on top of the site. Click **PLAY** by the clock emblem (or press **L**)
-to start a day. Your cursor strikes on its own, a few times a second, at every mark in reach:
-just point. The marks are cel-shaded 3D solids, and each day brings new ones: darts, splitters,
+to start a fifteen-second day. Your cursor charges and strikes on its own, about once a second,
+at every mark in reach: just point. The marks are cel-shaded 3D solids, and each day brings new ones: darts, splitters,
 bombs, phantoms that phase out, a boss called the Warden, treasure chests and jackpots. When the
-clock runs out the day rewinds, you get a rank, and the ink buys skills on a 3D board of
+clock runs out the day rewinds, you get a rank from C up to SSS (the S ranks want nearly every
+mark and a combo that hardly breaks), and the ink buys skills on a 3D board of
 forty-eight skills in four branches (Strike, Time, Fowl, Fortune), each ending in a capstone on the
 rim. Drag the board to turn and tilt it; the wheel zooms.
 
@@ -28,6 +29,9 @@ rim. Drag the board to turn and tilt it; the wheel zooms.
 - **Hold R** (or the tape under the day's panel) to rewind mid-day. Each day has a few seconds of tape; TAPE, RECALL and HOURGLASS give more.
 - Ghosts of past days replay your strikes, because Fowlr replays the day deterministically. Fowlr birds, crows, a red moon and stopped time join in as you learn more.
 - Learn the four capstones, then break the loop at the core. Progress is saved in your browser; hold the reset button on the board to wipe it.
+- Music is the Persona 5 soundtrack, played from its official YouTube uploads in a small player
+  in the corner: Wake Up, Get Up, Get Out There on the site, Last Surprise during a day, Beneath the
+  Mask on the board and Life Will Change for the finale. HIDE stops it; phones start with it folded.
 - `?bot` adds a test autoplayer and `?rich` fills the bank, for trying the board.
 
 ## Building
@@ -51,6 +55,8 @@ Needs the nightly toolchain from `rust-toolchain.toml` and `wasm-bindgen-cli` 0.
 - `src/gfx.rs`: polygon batches drawn as meshes, text helpers, easing.
 - `src/content.rs`: projects, archive, bio.
 - `assets/shaders`: the WGSL materials (backdrop, portrait, shards, post).
-- `web/index.html`: the page host: asset loading, sound (WebAudio), links, fallback.
+- `web/index.html`: the page host: asset loading, sound effects (WebAudio), the music player, links, fallback.
+- `web/sfx`: the sound effects.
 
-Fonts are under the SIL Open Font License and Apache 2.0; see `assets/fonts/licenses`.
+Fonts are under the SIL Open Font License and Apache 2.0; see `assets/fonts/licenses`. Sound effects
+are CC0, from Kenney and OpenGameArt; see `web/sfx/CREDITS.txt`.

@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.0 - 2026-12-11
+
+### Added
+
+- Music: the Persona 5 soundtrack from its official YouTube uploads, in a NOW PLAYING card. Each part of the site has its track (Wake Up, Get Up, Get Out There; Last Surprise; Beneath the Mask; Life Will Change), crossfaded, and each resumes where it left off. HIDE stops it; phones start with it folded into a MUSIC button.
+- A strike you can see coming: a reticle whose ring fills and whose three fangs close in as the strike charges, then an impact star, speed lines, crossed cuts and bolts to every mark hit.
+- Streaking spark particles on every strike, kill and high rank, with more shake, flash and hit-stop.
+- Ranks S+, SS and SSS, with bigger stamps, sparks and a gong.
+
+### Changed
+
+- Sound effects are recorded CC0 samples from Kenney and OpenGameArt instead of synthesised tones, layered and pitched at play time, through a compressor and a short room. Hits climb in pitch as a combo grows.
+- A day lasts 15 seconds (5 more per LONGER DAY level), with spawns, bosses, chests, crows, Freeze Frame and Golden Hour retimed to fit, and marks paying double ink.
+- The cursor strikes about once a second for 2 damage instead of 2.6 times a second for 1. EDGE adds 2 damage per level.
+- S rank now needs 85% of the marks and a combo about as long as the day's marks; it used to need only the marks.
+
 ## v1.4.0 - 2026-12-11
 
 ### Added

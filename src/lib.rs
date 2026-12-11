@@ -481,6 +481,7 @@ fn tick(ctx: &mut Ctx) {
     // History is kept on its own clock, about sixty snapshots a second whatever the frame
     // rate; rewinding runs that clock backward at double speed.
     if want {
+        sfx("rewind");
         let snap = HISTORY.with(|h| {
             let mut h = h.borrow_mut();
             h.0 -= dt * 2.0;
@@ -957,7 +958,15 @@ fn finish(ctx: &mut Ctx) {
     let link = LINK.with(|l| l.borrow().clone());
     let sounds: Vec<&str> = SOUNDS.with(|s| s.borrow_mut().drain(..).collect());
     let hot = CLICKABLE.with(|c| *c.borrow());
-    web_frame(&link, &sounds, hot);
+    // What the music should be: 0 the site, 1 a day in the loop, 2 the skill board, 3 the finale.
+    let page = ctx.world.res::<Site>().page;
+    let mood = match game::phase(ctx) {
+        game::FINALE => 3,
+        _ if page == LOOP => 2,
+        game::IDLE => 0,
+        _ => 1,
+    };
+    web_frame(&link, &sounds, hot, mood);
 }
 
 /// Rewrites the backdrop shader with a preset and hands it back to the runtime, which
@@ -1010,7 +1019,7 @@ mod web {
     }
 
     #[wasm_bindgen(inline_js = "
-        export function page_frame(link, sounds, hot) { const h = window.__site; if (h) h.frame(link, sounds, hot); }
+        export function page_frame(link, sounds, hot, mood) { const h = window.__site; if (h) h.frame(link, sounds, hot, mood); }
         export function page_flag(name) { const h = window.__site; return !!(h && h.flags && h.flags[name]); }
         export function page_start() { const h = window.__site; return h && h.page != null ? h.page : -1; }
         export function page_set(p) { const h = window.__site; if (h && h.setPage) h.setPage(p); }
@@ -1019,7 +1028,7 @@ mod web {
         export function page_load() { const h = window.__site; return (h && h.load && h.load()) || ''; }
     ")]
     extern "C" {
-        pub fn page_frame(link: &str, sounds: Vec<String>, hot: bool);
+        pub fn page_frame(link: &str, sounds: Vec<String>, hot: bool, mood: u32);
         pub fn page_flag(name: &str) -> bool;
         pub fn page_start() -> i32;
         pub fn page_set(p: u32);
@@ -1029,11 +1038,11 @@ mod web {
     }
 }
 
-fn web_frame(link: &str, sounds: &[&str], hot: bool) {
+fn web_frame(link: &str, sounds: &[&str], hot: bool, mood: u32) {
     #[cfg(target_arch = "wasm32")]
-    web::page_frame(link, sounds.iter().map(|s| s.to_string()).collect(), hot);
+    web::page_frame(link, sounds.iter().map(|s| s.to_string()).collect(), hot, mood);
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (link, sounds, hot);
+    let _ = (link, sounds, hot, mood);
 }
 
 pub fn web_flag(name: &str) -> bool {
