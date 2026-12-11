@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.1 - 2026-12-11
+
+### Changed
+
+- A new portrait, cut out from its background and shown whole: inked and halftoned as before, now ringed in paper and ink, chased by swaying red and cyan echoes, crossed by a sweep of light, with a glint off the glasses. The link preview shows it too.
+- The music player loads with the page and cues its track, so the music starts the moment the first click or key allows it.
+- Sound effects play at half their previous volume.
+
 ## v1.5.0 - 2026-12-11
 
 ### Added

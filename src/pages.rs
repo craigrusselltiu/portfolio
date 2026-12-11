@@ -303,8 +303,8 @@ pub fn menu(ctx: &mut Ctx, f: &Frame) {
     let mut m = Material::new(k.portrait);
     let glitch = (1.0 - ease_out_cubic(e / 0.6)) + if (f.t * 0.7).sin() > 0.985 { 0.6 } else { 0.0 };
     m.params[0] = [f.t, reveal, glitch, 0.0];
-    m.params[1] = [ptr_x / 1920.0, ptr_y / 1080.0, 1.55, 85.0];
-    m.params[3] = [0.5, 0.38, 0.0, 0.0];
+    m.params[1] = [ptr_x / 1920.0, ptr_y / 1080.0, 1.0, 85.0];
+    m.params[3] = [0.5, 0.5, 0.0, 0.0];
     m.params[2] = [0.16, 0.04, 1.0, 1.0];
     let pr = Rect::new(pc.x - psize * 0.5 - par.x * 2.0, pc.y - psize * 0.5 - par.y * 2.0, psize, psize);
     ctx.draw.image(SHAPE, k.face, v.r(pr)).material(m).z(1.0);
@@ -980,8 +980,8 @@ pub fn profile(ctx: &mut Ctx, f: &Frame) {
         let s = ctx.world.res::<Site>();
         (s.pointer_x, s.pointer_y)
     };
-    m.params[1] = [px / 1920.0, py / 1080.0, 1.3, 100.0];
-    m.params[3] = [0.5, 0.42, 0.0, 0.0];
+    m.params[1] = [px / 1920.0, py / 1080.0, 1.0, 100.0];
+    m.params[3] = [0.5, 0.5, 0.0, 0.0];
     m.params[2] = [-0.12, 0.05, 1.0, 1.0];
     ctx.draw.image(SHAPE, k.face, v.r(pr)).material(m).z(1.0);
     // Name and title.

@@ -12,6 +12,9 @@
 <meta property="og:url" content="https://craigrusselltiu.github.io/portfolio/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.png">
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://i.ytimg.com">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root { --ink: #0a0a0d; --paper: #f4efe4; --red: #ff1d43; --cyan: #35d4cc; }
@@ -108,7 +111,7 @@
     audio = new AudioContext();
     const comp = audio.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 8; comp.ratio.value = 4; comp.attack.value = 0.002; comp.release.value = 0.18;
-    const master = audio.createGain(); master.gain.value = 0.9;
+    const master = audio.createGain(); master.gain.value = 0.45;
     bus = audio.createGain();
     // A short room: decaying noise as the impulse, mixed in quietly.
     const len = audio.sampleRate * 0.9, ir = audio.createBuffer(2, len, audio.sampleRate);
@@ -198,7 +201,7 @@
   const music = (() => {
     const card = document.getElementById("music"), open = document.getElementById("mopen");
     const title = card.querySelector(".title");
-    let player = null, ready = false, want = 0, cur = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
+    let player = null, ready = false, want = 0, cur = -1, cued = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
     // Phones start with the player folded away: it would cover too much of a small screen.
     const stored = localStorage.getItem("fowlr-music");
     let off = stored === "off" || (touch && stored !== "on");
@@ -222,7 +225,9 @@
       cur = i;
       show(i);
       player.setVolume(0);
-      player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
+      // A track cued while the page loaded is already waiting: play it rather than reload it.
+      if (i === cued) player.playVideo(); else player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
+      cued = -1;
       if (!quiet) fade(VOL, 1400);
     }
     function sync() {
@@ -235,7 +240,13 @@
         width: 200, height: 200, host: "https://www.youtube-nocookie.com",
         playerVars: { playsinline: 1, rel: 0, controls: 1, disablekb: 1, fs: 0, iv_load_policy: 3 },
         events: {
-          onReady() { ready = true; sync(); },
+          onReady() {
+            ready = true;
+            if (on) return sync();
+            // Before the first touch: cue the page's track so it starts at once when allowed.
+            show(want); player.setVolume(0); cued = want;
+            player.cueVideoById({ videoId: id(want), startSeconds: at[id(want)] || 0 });
+          },
           onStateChange(e) { card.dataset.state = e.data; if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); } },
           onError(e) {
             card.dataset.error = e.data;
@@ -269,6 +280,8 @@
     }
     addEventListener("pointerdown", first, true);
     addEventListener("keydown", first, true);
+    // Load the player as soon as the page has, so the music is ready before the first touch.
+    addEventListener("load", () => { layout(); load(); }, { once: true });
     card.querySelector(".hide").addEventListener("click", () => {
       off = true; localStorage.setItem("fowlr-music", "off");
       if (player && ready) { at[id(cur)] = player.getCurrentTime(); player.stopVideo(); }
