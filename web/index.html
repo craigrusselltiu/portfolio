@@ -169,9 +169,11 @@
   }
 
   // ------------------------------------------------------------ music: background only
-  // The Persona 5 soundtrack streams from its official YouTube uploads through a player kept
-  // out of sight. It is created on the first touch or key: a player made before that is told
-  // by the browser it may only play silently. Each track resumes where it left off.
+  // Each part of the site has its track: the site, a day, the skill board and the finale.
+  // When web/music holds site.mp3, day.mp3, board.mp3 and finale.mp3 they play from there:
+  // preloaded, looping, crossfaded, each resuming where it left off. Without them the tracks
+  // stream from YouTube through a player kept out of sight (which can carry ads).
+  const SLOTS = ["site", "day", "board", "finale"];
   const TRACKS = [
     ["azNG-AU0eGg", "7mx87gYF6ts"], // Wake Up, Get Up, Get Out There
     ["ZNGqBDRJgvo"],                // Last Surprise
@@ -180,7 +182,32 @@
   ];
   const music = (() => {
     const card = document.getElementById("music");
-    let player = null, ready = false, want = 0, cur = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
+    let want = 0, cur = -1, on = false, quiet = false, calmSince = 0;
+    let mode = "";  // "files" or "youtube", once the files have been looked for
+
+    // ---- files
+    const LV = 0.5;
+    let els = null;
+    function ramp(a, to, ms, then) {
+      clearInterval(a._fade);
+      const from = a.volume, t0 = performance.now();
+      a._fade = setInterval(() => {
+        const k = Math.min(1, (performance.now() - t0) / ms);
+        a.volume = from + (to - from) * k;
+        if (k >= 1) { clearInterval(a._fade); then && then(); }
+      }, 30);
+    }
+    function fileSync() {
+      if (want === cur) return;
+      const old = cur >= 0 ? els[cur] : null, a = els[want];
+      cur = want;
+      a.play().then(() => { card.dataset.state = SLOTS[cur]; }, () => {});
+      ramp(a, quiet ? 0 : LV, 1200);
+      if (old) ramp(old, 0, 600, () => { if (els[cur] !== old) old.pause(); });
+    }
+
+    // ---- YouTube
+    let player = null, ready = false, fadeTimer = 0, api = false;
     const at = {}, alt = TRACKS.map(() => 0);
     const VOL = 45;
     function fade(to, ms, then) {
@@ -194,12 +221,6 @@
       }, 30);
     }
     function id(i) { return TRACKS[i][alt[i]]; }
-    function unmute() {
-      if (!player || !ready || quiet || cur < 0) return;
-      if (player.isMuted()) player.unMute();
-      if (player.getPlayerState() !== YT.PlayerState.PLAYING && player.getPlayerState() !== YT.PlayerState.BUFFERING) player.playVideo();
-      card.dataset.muted = player.isMuted();
-    }
     function start(i) {
       if (!ready) return;
       if (cur >= 0) at[id(cur)] = player.getCurrentTime();
@@ -207,10 +228,6 @@
       player.unMute();
       player.setVolume(quiet ? 0 : VOL);
       player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
-    }
-    function sync() {
-      if (!ready || !on) return;
-      if (want !== cur) fade(0, cur < 0 ? 0 : 500, () => start(want));
     }
     function boot() {
       if (player) return;
@@ -221,20 +238,19 @@
           onReady() { ready = true; sync(); },
           onStateChange(e) {
             card.dataset.state = e.data;
-            if (e.data === YT.PlayerState.PLAYING) unmute();
+            if (e.data === YT.PlayerState.PLAYING) wake();
             if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); }
           },
           onError(e) {
             card.dataset.error = e.data;
-            // An upload that will not play here: try the track's other upload.
             if (cur >= 0 && alt[cur] + 1 < TRACKS[cur].length) { alt[cur]++; const i = cur; cur = -1; start(i); }
           },
         },
       });
     }
-    // The API script loads with the page; the player waits for the first touch or key.
-    let api = false;
-    function load() {
+    // The API script loads with the page; the player waits for the first touch or key, since
+    // one made before that is only allowed to play silently.
+    function loadApi() {
       if (window.YT && window.YT.Player) return on && boot();
       if (api) return;
       api = true;
@@ -243,14 +259,41 @@
       s.src = "https://www.youtube.com/iframe_api";
       document.head.appendChild(s);
     }
-    addEventListener("load", load, { once: true });
-    // The first touch or key starts it; every later one lifts any mute the player put on.
-    function gesture() {
-      if (!on) { on = true; load(); }
-      unmute();
+
+    function sync() {
+      if (!on) return;
+      if (mode === "files") return fileSync();
+      if (mode === "youtube" && ready && want !== cur) fade(0, cur < 0 ? 0 : 500, () => start(want));
     }
-    addEventListener("pointerdown", gesture, true);
-    addEventListener("keydown", gesture, true);
+    // Every touch or key: start the music if it has not started, and lift any mute or pause
+    // the browser or the player put on, since each one allows sound again.
+    function wake() {
+      if (mode === "files" && cur >= 0 && els[cur].paused) els[cur].play().catch(() => {});
+      if (mode === "youtube" && player && ready && !quiet && cur >= 0) {
+        if (player.isMuted()) player.unMute();
+        const st = player.getPlayerState();
+        if (st !== YT.PlayerState.PLAYING && st !== YT.PlayerState.BUFFERING) player.playVideo();
+        card.dataset.muted = player.isMuted();
+      }
+    }
+    function gesture() {
+      if (!on) { on = true; if (mode === "youtube") loadApi(); sync(); }
+      wake();
+    }
+    for (const ev of ["pointerdown", "pointerup", "keydown"]) addEventListener(ev, gesture, true);
+    addEventListener("load", () => {
+      Promise.all(SLOTS.map((n) => fetch(`music/${n}.mp3`, { method: "HEAD" }).then((r) => r.ok, () => false))).then((ok) => {
+        if (ok.every(Boolean)) {
+          mode = "files";
+          els = SLOTS.map((n) => { const a = new Audio(`music/${n}.mp3`); a.loop = true; a.preload = "auto"; a.volume = 0; return a; });
+        } else {
+          mode = "youtube";
+          loadApi();
+        }
+        card.dataset.mode = mode;
+        sync();
+      });
+    }, { once: true });
     return {
       // Leaving a day waits a few seconds, so a quick restart does not flip the track.
       mood(m) {
@@ -263,7 +306,11 @@
         }
         if (next !== want) { want = next; sync(); }
       },
-      mute(q) { quiet = q; if (player && ready) { if (!q) player.unMute(); fade(q ? 0 : VOL, 400); } },
+      mute(q) {
+        quiet = q;
+        if (mode === "files" && cur >= 0) ramp(els[cur], q ? 0 : LV, 400);
+        if (mode === "youtube" && player && ready) { if (!q) player.unMute(); fade(q ? 0 : VOL, 400); }
+      },
     };
   })();
 

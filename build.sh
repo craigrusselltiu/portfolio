@@ -16,6 +16,6 @@ fi
 cp -r assets "$out/assets"
 (cd assets && find . -type f ! -path './fonts/licenses/*' | sed 's|^\./||' | sort \
   | awk 'BEGIN{printf "["} {printf "%s\"%s\"", (NR>1?",":""), $0} END{print "]"}') > "$out/assets.json"
-rm -rf "$out/sfx"
+rm -rf "$out/sfx" "$out/music"
 cp -r web/* "$out/"
 touch "$out/.nojekyll"

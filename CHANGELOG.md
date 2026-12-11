@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.4 - 2026-12-11
+
+### Added
+
+- Music from files: with `site.mp3`, `day.mp3`, `board.mp3` and `finale.mp3` in `web/music`, the background music plays from those instead of YouTube, preloaded, looping, crossfaded and resuming where each left off, with no ads.
+
 ## v1.5.3 - 2026-12-11
 
 ### Changed
