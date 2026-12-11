@@ -12,6 +12,9 @@ pub const RED: Color = Color::hex(0xff1d43);
 pub const DEEP: Color = Color::hex(0x9e0623);
 pub const CYAN: Color = Color::hex(0x35d4cc);
 pub const GOLD: Color = Color::hex(0xffd23f);
+pub const VIOLET: Color = Color::hex(0xa76bff);
+pub const ORANGE: Color = Color::hex(0xff8a1d);
+pub const STEEL: Color = Color::hex(0x4a5d80);
 
 /// Layers, back to front. Every layer is 1080 units tall.
 pub const BG: Layer = Layer(1);
@@ -117,7 +120,7 @@ impl View {
     }
 }
 
-pub use fowlr::glam::{Mat4, Vec4};
+pub use fowlr::glam::{Mat3, Mat4, Vec4};
 
 /// Triangles collected for one layer this frame, drawn under its 2D commands.
 #[derive(Default)]
@@ -452,20 +455,37 @@ pub struct Persp {
     pub roll: f32,
     /// Camera distance in design units; smaller is more extreme.
     pub focal: f32,
+    /// Turn within the plane, before anything else: spins local points about local z.
+    pub spin: f32,
 }
 
 impl Persp {
     pub fn new(at: Vec2, yaw: f32, pitch: f32, roll: f32) -> Persp {
-        Persp { at, yaw, pitch, roll, focal: 1500.0 }
+        Persp { at, yaw, pitch, roll, focal: 1500.0, spin: 0.0 }
+    }
+
+    /// A local point turned into camera space: screen-plane x and y, and depth (positive away).
+    fn cam(&self, p: Vec3) -> Vec3 {
+        let q = rotate(p.truncate(), self.spin);
+        let (sy, cy) = self.yaw.sin_cos();
+        let (x1, z1) = (q.x * cy - p.z * sy, q.x * sy + p.z * cy);
+        let (sp, cp) = self.pitch.sin_cos();
+        vec3(x1, q.y * cp - z1 * sp, q.y * sp + z1 * cp)
     }
 
     pub fn project3(&self, p: Vec3) -> Vec2 {
-        let (sy, cy) = self.yaw.sin_cos();
-        let (x1, z1) = (p.x * cy - p.z * sy, p.x * sy + p.z * cy);
-        let (sp, cp) = self.pitch.sin_cos();
-        let (y1, z2) = (p.y * cp - z1 * sp, p.y * sp + z1 * cp);
-        let s = self.focal / (self.focal + z2).max(self.focal * 0.15);
-        self.at + rotate(vec2(x1, y1) * s, self.roll)
+        let c = self.cam(p);
+        self.at + rotate(c.truncate() * self.scale_at(p), self.roll)
+    }
+
+    /// How much the camera shrinks things at a local point.
+    pub fn scale_at(&self, p: Vec3) -> f32 {
+        self.focal / (self.focal + self.cam(p).z).max(self.focal * 0.15)
+    }
+
+    /// Depth of a local point from the plane's origin, positive away from the viewer.
+    pub fn depth(&self, p: Vec3) -> f32 {
+        self.cam(p).z
     }
 
     pub fn project(&self, p: Vec2) -> Vec2 {
@@ -537,9 +557,16 @@ pub fn letters(ctx: &mut Ctx, v: &View, t: &Txt, s: &str) -> (Vec<(String, f32, 
 
 /// One glyph centred on a local 3D point of a plane, scaled by `t.scale`.
 pub fn pglyph(ctx: &mut Ctx, v: &View, p: &Persp, center: Vec3, t: &Txt, letter: &str) {
+    pglyph_turned(ctx, v, p, center, t, letter, 0.0);
+}
+
+/// A glyph on a plane, turned within the plane by `turn` radians, as letters set on a circle.
+pub fn pglyph_turned(ctx: &mut Ctx, v: &View, p: &Persp, center: Vec3, t: &Txt, letter: &str, turn: f32) {
     let b = block(letter, t.font, t.size * v.scale);
     let size = measure(ctx, &b);
-    let [a, bb, c, d] = p.jac(center);
+    let [a0, b0, c0, d0] = p.jac(center);
+    let (s, co) = turn.sin_cos();
+    let (a, bb, c, d) = (a0 * co + b0 * s, b0 * co - a0 * s, c0 * co + d0 * s, d0 * co - c0 * s);
     let k = t.scale;
     let m = [a * k, (a * t.shear + bb) * k, c * k, (c * t.shear + d) * k];
     let pivot = size * 0.5;
@@ -592,6 +619,239 @@ pub fn pparagraph(ctx: &mut Ctx, v: &View, p: &Persp, at: Vec3, width: f32, t: T
         widest = widest.max(x - space);
     }
     vec2(widest, y + lh)
+}
+
+/// Letters set on a circle of a plane, turning with `phase`: the far half goes on `back`
+/// layer, behind whatever sits in the middle, dimmed; the near half on `front`.
+#[allow(clippy::too_many_arguments)]
+pub fn orbit_text(ctx: &mut Ctx, v: &View, p: &Persp, radius: f32, phase: f32, t: Txt, s: &str, back: Layer, front: Layer) {
+    let n = s.chars().count().max(1);
+    for (i, ch) in s.chars().enumerate() {
+        if ch == ' ' {
+            continue;
+        }
+        let a = phase + i as f32 / n as f32 * std::f32::consts::TAU;
+        let at = vec3(a.cos() * radius, a.sin() * radius, 0.0);
+        let far = p.depth(at) > 0.0;
+        let tt = if far { t.layer(back).color(t.color.lerp(INK, 0.45)) } else { t.layer(front) };
+        pglyph_turned(ctx, v, p, at, &tt, &ch.to_string(), a + std::f32::consts::FRAC_PI_2);
+    }
+}
+
+/// Solid shapes, unit sized about the origin.
+pub const ICO: usize = 0;
+pub const CUBE: usize = 1;
+pub const OCTA: usize = 2;
+pub const TETRA: usize = 3;
+pub const COIN: usize = 4;
+pub const CRYSTAL: usize = 5;
+pub const SPIKY: usize = 6;
+pub const CHEST: usize = 7;
+
+/// Corners and faces; faces may wind either way, they are turned outward when drawn.
+pub struct Mesh3 {
+    pub verts: Vec<Vec3>,
+    pub faces: Vec<Vec<usize>>,
+}
+
+fn ico_mesh() -> Mesh3 {
+    let g = (1.0 + 5f32.sqrt()) * 0.5;
+    let mut verts = Vec::new();
+    for a in [-1.0f32, 1.0] {
+        for b in [-g, g] {
+            verts.push(vec3(0.0, a, b));
+            verts.push(vec3(a, b, 0.0));
+            verts.push(vec3(b, 0.0, a));
+        }
+    }
+    let mut faces = Vec::new();
+    let edge = |i: usize, j: usize| (verts[i].distance(verts[j]) - 2.0).abs() < 0.01;
+    for i in 0..12 {
+        for j in i + 1..12 {
+            for k in j + 1..12 {
+                if edge(i, j) && edge(j, k) && edge(i, k) {
+                    faces.push(vec![i, j, k]);
+                }
+            }
+        }
+    }
+    Mesh3 { verts: verts.iter().map(|v| v.normalize()).collect(), faces }
+}
+
+fn box_mesh(h: Vec3) -> Mesh3 {
+    let verts = (0..8).map(|i| vec3(if i & 1 == 0 { -h.x } else { h.x }, if i & 2 == 0 { -h.y } else { h.y }, if i & 4 == 0 { -h.z } else { h.z })).collect();
+    let faces = vec![vec![0, 1, 3, 2], vec![4, 5, 7, 6], vec![0, 1, 5, 4], vec![2, 3, 7, 6], vec![0, 2, 6, 4], vec![1, 3, 7, 5]];
+    Mesh3 { verts, faces }
+}
+
+fn ring_mesh(n: usize, r: f32, h: f32) -> Mesh3 {
+    let mut verts = Vec::new();
+    for z in [-h, h] {
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            verts.push(vec3(a.cos() * r, a.sin() * r, z));
+        }
+    }
+    let mut faces = vec![(0..n).collect(), (n..2 * n).collect()];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![i, j, n + j, n + i]);
+    }
+    Mesh3 { verts, faces }
+}
+
+fn build(shape: usize) -> Mesh3 {
+    match shape {
+        ICO => ico_mesh(),
+        CUBE => box_mesh(Vec3::splat(0.62)),
+        CHEST => box_mesh(vec3(0.85, 0.6, 0.55)),
+        OCTA => Mesh3 {
+            verts: vec![vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0)],
+            faces: [0usize, 1].iter().flat_map(|&x| [2usize, 3].iter().flat_map(move |&y| [4usize, 5].iter().map(move |&z| vec![x, y, z]))).collect(),
+        },
+        TETRA => Mesh3 {
+            verts: [vec3(1.0, 1.0, 1.0), vec3(1.0, -1.0, -1.0), vec3(-1.0, 1.0, -1.0), vec3(-1.0, -1.0, 1.0)].map(|v| v.normalize()).to_vec(),
+            faces: vec![vec![0, 1, 2], vec![0, 1, 3], vec![0, 2, 3], vec![1, 2, 3]],
+        },
+        COIN => ring_mesh(24, 1.0, 0.22),
+        CRYSTAL => {
+            // The ring lies in x-z; the tips point up and down.
+            let ring: Vec<Vec3> = (0..6).map(|i| {
+                let a = i as f32 / 6.0 * std::f32::consts::TAU;
+                vec3(a.cos() * 0.62, 0.0, a.sin() * 0.62)
+            }).collect();
+            let mut verts = ring;
+            verts.push(vec3(0.0, -1.25, 0.0));
+            verts.push(vec3(0.0, 1.25, 0.0));
+            let mut faces = Vec::new();
+            for i in 0..6 {
+                let j = (i + 1) % 6;
+                faces.push(vec![i, j, 6]);
+                faces.push(vec![i, j, 7]);
+            }
+            Mesh3 { verts, faces }
+        }
+        _ => {
+            let base = ico_mesh();
+            let mut verts = base.verts.clone();
+            let mut faces = Vec::new();
+            for f in &base.faces {
+                let tip = (base.verts[f[0]] + base.verts[f[1]] + base.verts[f[2]]).normalize() * 1.7;
+                let s = verts.len();
+                verts.push(tip);
+                faces.push(vec![f[0], f[1], s]);
+                faces.push(vec![f[1], f[2], s]);
+                faces.push(vec![f[2], f[0], s]);
+            }
+            Mesh3 { verts: verts.iter().map(|v| *v * 0.72).collect(), faces }
+        }
+    }
+}
+
+thread_local! {
+    static MESHES: RefCell<Vec<Mesh3>> = RefCell::new((0..8).map(build).collect());
+}
+
+/// Where the light comes from: up, left and toward the viewer.
+const LIGHT: Vec3 = vec3(-0.48, -0.66, -0.58);
+
+/// A solid seen through its own little camera: `at` and `size` in design units.
+#[derive(Clone, Copy)]
+pub struct Solid {
+    pub at: Vec2,
+    pub size: f32,
+    pub rot: Mat3,
+    pub focal: f32,
+}
+
+impl Solid {
+    pub fn new(at: Vec2, size: f32, rot: Mat3) -> Solid {
+        Solid { at, size, rot, focal: 650.0 }
+    }
+
+    fn world(&self, p: Vec3) -> Vec3 {
+        self.rot * p * self.size
+    }
+
+    fn proj(&self, w: Vec3) -> Vec2 {
+        self.at + w.truncate() * (self.focal / (self.focal + w.z).max(self.focal * 0.2))
+    }
+
+    /// A local point of the shape, in design units on screen.
+    pub fn point(&self, p: Vec3) -> Vec2 {
+        self.proj(self.world(p))
+    }
+
+    /// Whether a local direction on the shape faces the viewer.
+    pub fn facing(&self, n: Vec3) -> bool {
+        (self.rot * n).z < 0.0
+    }
+
+    /// Draws the shape cel-shaded in `base`, with a dark rim, a paper outline and a drop shadow so
+    /// it reads over anything. `flash` whitens it; `edge` is the outline width in design units.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, layer: Layer, v: &View, shape: usize, base: Color, alpha: f32, edge: f32, flash: f32) {
+        MESHES.with(|m| {
+            let m = m.borrow();
+            let mesh = &m[shape];
+            let w: Vec<Vec3> = mesh.verts.iter().map(|p| self.world(*p)).collect();
+            let eye = vec3(0.0, 0.0, -self.focal);
+            let l = LIGHT.normalize();
+            let mut faces: Vec<(f32, Vec<Vec2>, Color)> = Vec::new();
+            for f in &mesh.faces {
+                let c = f.iter().map(|i| w[*i]).sum::<Vec3>() / f.len() as f32;
+                let mut n = (w[f[1]] - w[f[0]]).cross(w[f[2]] - w[f[0]]).normalize_or_zero();
+                if n.dot(c) < 0.0 {
+                    n = -n;
+                }
+                if n.dot(c - eye) >= 0.0 {
+                    continue;
+                }
+                let b = n.dot(l);
+                let lit = if b > 0.62 { 1.0 } else if b > 0.12 { 0.74 } else { 0.48 };
+                let mut col = INK.lerp(base, lit);
+                if b > 0.9 {
+                    col = col.lerp(PAPER, 0.35);
+                }
+                col = col.lerp(PAPER, flash.clamp(0.0, 1.0));
+                faces.push((c.z, f.iter().map(|i| self.proj(w[*i])).collect(), col.alpha(alpha * base.a)));
+            }
+            faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let grow = |pts: &[Vec2], by: f32, off: Vec2| -> Vec<Vec2> {
+                let c = pts.iter().copied().sum::<Vec2>() / pts.len() as f32;
+                pts.iter().map(|p| v.p(*p + (*p - c).normalize_or_zero() * by + off)).collect()
+            };
+            let shadow = vec2(0.16, 0.2) * self.size;
+            for (_, pts, _) in &faces {
+                poly(layer, &grow(pts, edge + 2.0, shadow), INK.alpha(0.38 * alpha));
+            }
+            for (_, pts, _) in &faces {
+                poly(layer, &grow(pts, edge + 3.5, Vec2::ZERO), INK.alpha(alpha));
+            }
+            for (_, pts, _) in &faces {
+                poly(layer, &grow(pts, edge, Vec2::ZERO), PAPER.alpha(alpha));
+            }
+            for (_, pts, col) in &faces {
+                let p: Vec<Vec2> = pts.iter().map(|q| v.p(*q)).collect();
+                poly(layer, &p, *col);
+            }
+        });
+    }
+}
+
+/// A colour around the wheel, for things that shimmer.
+pub fn hue(h: f32) -> Color {
+    let h = (h.rem_euclid(1.0)) * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    Color::rgb(0.25 + 0.75 * r, 0.25 + 0.75 * g, 0.25 + 0.75 * b)
 }
 
 pub fn hash(x: f32) -> f32 {

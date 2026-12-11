@@ -118,6 +118,11 @@
     slash() { if (!gate("slash", 20)) return; hiss(0.12, 0.2, 9000, 2000, 2); },
     allout() { hiss(0.9, 0.3, 200, 7000, 0.7); tone("sawtooth", 70, 420, 0.7, 0.14); tone("square", 660, 660, 0.1, 0.06, 0.3); tone("square", 990, 990, 0.25, 0.06, 0.4); },
     reset() { hiss(1.5, 0.22, 5000, 200, 1); tone("sine", 600, 60, 1.5, 0.16); },
+    boom() { if (!gate("boom", 60)) return; tone("sine", 110, 28, 0.55, 0.55); hiss(0.45, 0.3, 2600, 160, 0.8); },
+    stop() { tone("square", 1568, 1568, 0.07, 0.05); tone("sine", 240, 40, 0.9, 0.35); hiss(0.7, 0.14, 9000, 400, 1); },
+    moon() { tone("sawtooth", 260, 52, 0.7, 0.1); hiss(0.6, 0.28, 400, 7000, 0.9); },
+    crow() { [0, 0.08, 0.16, 0.26].forEach(d => tone("sawtooth", 950, 480, 0.09, 0.035, d)); hiss(0.7, 0.14, 1800, 500, 1); },
+    boss() { tone("sawtooth", 55, 55, 0.9, 0.12); tone("sawtooth", 58, 58, 0.9, 0.1); tone("sine", 90, 30, 1.0, 0.5); },
     rank() { tone("sine", 90, 30, 0.5, 0.6); hiss(0.3, 0.3, 1500, 200, 0.6); },
     buy() { [523, 659, 784, 1047].forEach((f, i) => tone("square", f, f, 0.12, 0.045, i * 0.06)); tone("sine", 160, 50, 0.35, 0.4); },
     deny() { tone("sawtooth", 140, 110, 0.18, 0.08); tone("sawtooth", 147, 115, 0.18, 0.06); },
@@ -137,7 +142,7 @@
   // ------------------------------------------------------------ the bridge the game calls
   let link = "", tapAt = 0;
   window.__site = {
-    flags: { skipIntro: params.has("skip") || hashPage > 0, bot: params.has("bot") },
+    flags: { skipIntro: params.has("skip") || hashPage > 0, bot: params.has("bot"), rich: params.has("rich") },
     page: hashPage > 0 ? hashPage : null,
     touch,
     frame(l, sounds, hot) {

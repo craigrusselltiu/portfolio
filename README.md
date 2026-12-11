@@ -16,16 +16,19 @@ page apart from the canvas, a loader and a plain fallback for browsers without W
 
 ## The Loop
 
-An optional time-loop game on top of the site. Click **THE LOOP** panel (or press **L**) to start
-a day: masks, clocks and gold blots crawl over the page, and you strike them for ink. When the
-clock runs out the day rewinds, you get a rank, and the ink buys skills (**T** opens the tree):
-sharper strikes, crits, chains, longer days, Fowlr birds that fight for you, and echoes of past
-days that replay your old clicks. Echoes work because Fowlr replays the day deterministically.
+An optional time-loop game on top of the site. Click **PLAY** by the clock emblem (or press **L**)
+to start a day. Your cursor strikes on its own, a few times a second, at every mark in reach:
+just point. The marks are cel-shaded 3D solids, and each day brings new ones: darts, splitters,
+bombs, phantoms that phase out, a boss called the Warden, treasure chests and jackpots. When the
+clock runs out the day rewinds, you get a rank, and the ink buys skills on a 3D board of
+forty-eight skills in four branches (Strike, Time, Fowl, Fortune), each ending in a capstone on the
+rim. Drag the board to turn and tilt it; the wheel zooms.
 
-- **L** starts the next day, **Q** fires the all-out attack when its meter is full, **T** opens the tree.
-- **R** still rewinds mid-day; with PARADOX the ink you earned survives it.
-- Buy **BREAK THE LOOP** to end it. Progress is saved in your browser; hold the reset button in the tree to wipe it.
-- `?bot` adds a test autoplayer that strikes for you.
+- **L** starts the next day and **Q** fires the all-out attack when its meter is full.
+- **Hold R** (or the tape under the day's panel) to rewind mid-day. Each day has a few seconds of tape; TAPE, RECALL and HOURGLASS give more.
+- Ghosts of past days replay your strikes, because Fowlr replays the day deterministically. Fowlr birds, crows, a red moon and stopped time join in as you learn more.
+- Learn the four capstones, then break the loop at the core. Progress is saved in your browser; hold the reset button on the board to wipe it.
+- `?bot` adds a test autoplayer and `?rich` fills the bank, for trying the board.
 
 ## Building
 

@@ -188,7 +188,7 @@ pub struct Frame {
 thread_local! {
     static KIT: RefCell<Option<Kit>> = const { RefCell::new(None) };
     static FROZEN: RefCell<FrozenFrame> = RefCell::new(FrozenFrame::default());
-    static HISTORY: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    static HISTORY: RefCell<(f32, Vec<(f32, Value)>)> = const { RefCell::new((0.0, Vec::new())) };
     static REWIND: RefCell<(bool, f32)> = const { RefCell::new((false, 0.0)) };
     static LINK: RefCell<String> = const { RefCell::new(String::new()) };
     static SOUNDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -208,7 +208,7 @@ pub fn set_blocked(on: bool) {
 }
 
 pub fn clear_history() {
-    HISTORY.with(|h| h.borrow_mut().clear());
+    HISTORY.with(|h| h.borrow_mut().1.clear());
 }
 
 pub fn kit() -> Kit {
@@ -470,39 +470,55 @@ fn tick(ctx: &mut Ctx) {
     let dt = ctx.dt;
     // Rewind: hold R, or the engine page's button.
     let held = ctx.input.down(Key::R) && !ctx.input.down(Key::Ctrl);
-    let want = (held || REWIND.with(|r| r.borrow().0)) && !game::modal(ctx);
-    if !want {
-        game::rewind_released();
-    }
+    // The page's buttons ask again every frame they are held.
+    let asked = REWIND.with(|r| std::mem::replace(&mut r.borrow_mut().0, false));
+    let want = (held || asked) && !game::modal(ctx) && game::rewind_ok(ctx);
     let amount = REWIND.with(|r| {
         let mut r = r.borrow_mut();
         r.1 = approach(r.1, if want { 1.0 } else { 0.0 }, 10.0, dt);
         r.1
     });
+    // History is kept on its own clock, about sixty snapshots a second whatever the frame
+    // rate; rewinding runs that clock backward at double speed.
     if want {
         let snap = HISTORY.with(|h| {
             let mut h = h.borrow_mut();
-            // Two steps per frame: rewinding runs at double speed.
-            let first = h.pop();
-            h.pop().or(first)
+            h.0 -= dt * 2.0;
+            let mut last = None;
+            while h.1.last().is_some_and(|e| e.0 > h.0) {
+                last = h.1.pop();
+            }
+            if h.1.is_empty() && last.is_none() {
+                h.0 = 0.0;
+            }
+            last.map(|e| e.1)
         });
         if let Some(snap) = snap {
             let ink = game::ink_now(ctx);
+            let t = game::day_now(ctx);
             if ctx.world.restore(&snap).is_err() {
-                HISTORY.with(|h| h.borrow_mut().clear());
+                HISTORY.with(|h| h.borrow_mut().1.clear());
             } else {
-                game::on_rewind(ctx, ink);
+                game::on_rewind(ctx, ink, t);
             }
         }
     } else {
-        let snap = ctx.world.snapshot();
-        HISTORY.with(|h| {
+        let due = HISTORY.with(|h| {
             let mut h = h.borrow_mut();
-            h.push(snap);
-            if h.len() > 600 {
-                h.drain(..120);
-            }
+            h.0 += dt;
+            h.1.last().is_none_or(|e| h.0 - e.0 >= 1.0 / 60.0)
         });
+        if due {
+            let snap = ctx.world.snapshot();
+            HISTORY.with(|h| {
+                let mut h = h.borrow_mut();
+                let at = h.0;
+                h.1.push((at, snap));
+                if h.1.len() > 1200 {
+                    h.1.drain(..120);
+                }
+            });
+        }
     }
     let _ = amount;
     FPS.with(|f| {

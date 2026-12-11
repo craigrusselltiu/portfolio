@@ -226,25 +226,35 @@ struct WordLayout {
 
 fn word_layouts(v: &View, k: &Kit) -> [WordLayout; 5] {
     let tags = ["12 PUBLIC PROJECTS", "THIS PAGE RUNS ON IT", "WHO MADE THIS", "OLDER THINGS", "SAY HELLO"];
-    if v.portrait {
-        let vis = v.vis();
+    let fonts = [k.abril, k.dm, k.abril, k.dmi, k.abril];
+    // The words fan out from the portrait: each turns along its own line to the picture, and
+    // its far end recedes toward it, so the stack reads as rays converging on the face.
+    let vis = v.vis();
+    let (hub, pos, sizes) = if v.portrait {
         let top = vis.y + 760.0;
-        [
-            WordLayout { pos: vec2(70.0, top), size: 190.0, rot: -0.12, font: k.abril, tag: tags[0], yaw: 0.5, pitch: 0.16 },
-            WordLayout { pos: vec2(110.0, top + 200.0), size: 165.0, rot: -0.16, font: k.dm, tag: tags[1], yaw: -0.4, pitch: -0.14 },
-            WordLayout { pos: vec2(150.0, top + 370.0), size: 145.0, rot: -0.2, font: k.abril, tag: tags[2], yaw: 0.55, pitch: 0.18 },
-            WordLayout { pos: vec2(190.0, top + 520.0), size: 120.0, rot: -0.25, font: k.dmi, tag: tags[3], yaw: -0.34, pitch: -0.12 },
-            WordLayout { pos: vec2(230.0, top + 650.0), size: 104.0, rot: -0.3, font: k.abril, tag: tags[4], yaw: 0.5, pitch: 0.14 },
-        ]
+        (
+            vec2(560.0, vis.y + 360.0),
+            [vec2(70.0, top), vec2(110.0, top + 200.0), vec2(150.0, top + 370.0), vec2(190.0, top + 520.0), vec2(230.0, top + 650.0)],
+            [190.0, 165.0, 145.0, 120.0, 104.0],
+        )
     } else {
-        [
-            WordLayout { pos: vec2(70.0, 250.0), size: 215.0, rot: -0.13, font: k.abril, tag: tags[0], yaw: 0.5, pitch: 0.16 },
-            WordLayout { pos: vec2(190.0, 450.0), size: 172.0, rot: -0.15, font: k.dm, tag: tags[1], yaw: -0.4, pitch: -0.14 },
-            WordLayout { pos: vec2(300.0, 615.0), size: 142.0, rot: -0.17, font: k.abril, tag: tags[2], yaw: 0.55, pitch: 0.18 },
-            WordLayout { pos: vec2(400.0, 752.0), size: 116.0, rot: -0.19, font: k.dmi, tag: tags[3], yaw: -0.34, pitch: -0.12 },
-            WordLayout { pos: vec2(490.0, 868.0), size: 96.0, rot: -0.21, font: k.abril, tag: tags[4], yaw: 0.5, pitch: 0.14 },
-        ]
-    }
+        (
+            vec2(1400.0, 470.0),
+            [vec2(70.0, 175.0), vec2(180.0, 440.0), vec2(300.0, 615.0), vec2(400.0, 770.0), vec2(560.0, 900.0)],
+            [215.0, 172.0, 142.0, 116.0, 96.0],
+        )
+    };
+    std::array::from_fn(|i| {
+        let to = hub - pos[i];
+        let rot = if v.portrait {
+            // Below the picture, a full turn would stand the words on end: lean them gently.
+            let mid = (hub - vec2(500.0, vis.y + 1085.0)).to_angle();
+            -0.14 + (to.to_angle() - mid) * 0.9
+        } else {
+            to.y.atan2(to.x) * 0.6
+        };
+        WordLayout { pos: pos[i], size: sizes[i], rot, font: fonts[i], tag: tags[i], yaw: 0.42, pitch: rot * 0.6 }
+    })
 }
 
 pub fn menu(ctx: &mut Ctx, f: &Frame) {
@@ -903,7 +913,7 @@ pub fn engine(ctx: &mut Ctx, f: &Frame) {
                 set_rewind(holding);
                 button(ctx, f, br, if rewinding() > 0.5 { "REWINDING..." } else { "HOLD  [R]" }, bs, holding || rewinding() > 0.5, None, (SHAPE, TEXT));
                 // A tape counter.
-                let frames = crate::HISTORY.with(|h| h.borrow().len());
+                let frames = crate::HISTORY.with(|h| h.borrow().1.len());
                 let ct = Txt::new(TEXT, k.monob, if v.portrait { 24.0 } else { 17.0 }, CYAN).anchor(0.0, 0.5);
                 text(ctx, v, vec2(br.x + br.w + 30.0, br.y + bh * 0.5), ct, &format!("{:.1} s of history", frames as f32 / 60.0));
             }
@@ -1210,9 +1220,9 @@ pub fn hud(ctx: &mut Ctx, f: &Frame) {
     if rewinding() > 0.05 {
         let a = rewinding();
         let t = Txt::new(TOPTEXT, k.monob, if v.portrait { 40.0 } else { 34.0 }, PAPER.alpha(a)).anchor(0.5, 0.5);
-        // Drop below the game's day panel while a day is running.
+        // Drop to the foot of the screen while a day is running, clear of the day's panel.
         let running = ctx.world.res::<crate::game::Loop>().phase == crate::game::RUNNING;
-        let c = vec2(vis.center().x, vis.y + if running { 180.0 } else { 60.0 });
+        let c = vec2(vis.center().x, if running { vis.y + vis.h - 110.0 } else { vis.y + 60.0 });
         poly(TOP, &[v.p(c + vec2(-180.0, 0.0)), v.p(c + vec2(-150.0, -18.0)), v.p(c + vec2(-150.0, 18.0))], RED.alpha(a));
         poly(TOP, &[v.p(c + vec2(-150.0, 0.0)), v.p(c + vec2(-120.0, -18.0)), v.p(c + vec2(-120.0, 18.0))], RED.alpha(a));
         text(ctx, v, c + vec2(30.0, 0.0), t, "REWIND");

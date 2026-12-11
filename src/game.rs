@@ -1,17 +1,19 @@
 //! The loop: a time-loop game over the site, for visitors who start it. A day lasts under a
-//! minute and replays exactly, so the same marks rise at the same moments every time. Shatter
-//! them for ink and spend the ink on a skill tree that outlives the day. Past days come back
-//! as ghosts that strike what you struck, and Fowlr birds hunt beside you.
+//! minute and replays: the same marks rise at the same moments every time, and each new day
+//! brings stranger ones. The cursor strikes by itself; shatter marks for ink and spend it on a
+//! board of forty-eight skills that outlives the day. A few seconds of every day can be
+//! rewound. Past days come back as ghosts that strike what you struck, and Fowlr birds hunt
+//! beside you.
 //!
 //! The day lives in the world (the `Loop` resource and the `Mark` and `Familiar` entities),
 //! so the x-ray reads it and rewinding winds it back. What outlives the day, the bank and the
 //! skills, lives outside the world and is saved in the browser.
 
 use crate::gfx::*;
-use crate::pages::{button, header, ransom, scroll_page};
+use crate::pages::{button, header, ransom};
 use crate::*;
 use std::cell::{Cell, RefCell};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const IDLE: u32 = 0;
 pub const RUNNING: u32 = 1;
@@ -20,16 +22,52 @@ pub const RESULTS: u32 = 3;
 pub const ALLOUT: u32 = 4;
 pub const FINALE: u32 = 5;
 
-const BLOT: u32 = 0;
-const MASK: u32 = 1;
-const CLOCK: u32 = 2;
-const GILT: u32 = 3;
+const M_SHADE: u32 = 0;
+const M_BRUTE: u32 = 1;
+const M_CLOCK: u32 = 2;
+const M_GILT: u32 = 3;
+const M_DART: u32 = 4;
+const M_SPLITTER: u32 = 5;
+const M_MINI: u32 = 6;
+const M_PHANTOM: u32 = 7;
+const M_BOMB: u32 = 8;
+const M_BOSS: u32 = 9;
+const M_CHEST: u32 = 10;
+const M_JACK: u32 = 11;
+
+struct Kind {
+    r: f32,
+    hp: f32,
+    life: f32,
+    ink: f32,
+    color: Color,
+    shape: usize,
+}
+
+const KINDS: [Kind; 12] = [
+    Kind { r: 58.0, hp: 1.0, life: 7.0, ink: 5.0, color: RED, shape: ICO },
+    Kind { r: 78.0, hp: 4.0, life: 9.0, ink: 18.0, color: PAPER, shape: CUBE },
+    Kind { r: 56.0, hp: 1.0, life: 5.5, ink: 5.0, color: CYAN, shape: COIN },
+    Kind { r: 50.0, hp: 2.0, life: 4.5, ink: 60.0, color: GOLD, shape: OCTA },
+    Kind { r: 42.0, hp: 1.0, life: 3.4, ink: 12.0, color: ORANGE, shape: TETRA },
+    Kind { r: 70.0, hp: 2.0, life: 8.0, ink: 10.0, color: VIOLET, shape: CRYSTAL },
+    Kind { r: 34.0, hp: 1.0, life: 5.0, ink: 3.0, color: VIOLET, shape: OCTA },
+    Kind { r: 58.0, hp: 2.0, life: 8.0, ink: 16.0, color: CYAN, shape: OCTA },
+    Kind { r: 54.0, hp: 2.0, life: 8.0, ink: 10.0, color: STEEL, shape: ICO },
+    Kind { r: 118.0, hp: 30.0, life: 28.0, ink: 300.0, color: RED, shape: SPIKY },
+    Kind { r: 72.0, hp: 24.0, life: 11.0, ink: 600.0, color: GOLD, shape: CHEST },
+    Kind { r: 52.0, hp: 3.0, life: 5.0, ink: 150.0, color: PAPER, shape: OCTA },
+];
 
 const SRC_PLAYER: u32 = 0;
 const SRC_GHOST: u32 = 1;
 const SRC_BIRD: u32 = 2;
 const SRC_ARC: u32 = 3;
 const SRC_ALLOUT: u32 = 4;
+const SRC_BLAST: u32 = 5;
+const SRC_SHARD: u32 = 6;
+const SRC_MOON: u32 = 7;
+const SRC_CROW: u32 = 8;
 
 const TIMEUP_LEN: f32 = 1.9;
 const ALLOUT_LEN: f32 = 2.9;
@@ -59,12 +97,23 @@ pub struct Loop {
     pub base_i: u32,
     pub lure_at: f32,
     pub lure_i: u32,
+    pub boss_at: f32,
+    pub chests: u32,
     pub meter: f32,
     pub hitstop: f32,
     pub burst_ink: f32,
     pub rank: u32,
     pub banked: f32,
     pub next_id: u32,
+    /// Seconds until the cursor strikes again, and strikes so far.
+    pub atk: f32,
+    pub strikes: u32,
+    /// Stopped time left, and until it stops again; slowed time left.
+    pub freeze: f32,
+    pub freeze_cd: f32,
+    pub slowmo: f32,
+    pub crow_cd: f32,
+    pub overtime: bool,
 }
 
 impl Default for Loop {
@@ -87,18 +136,27 @@ impl Default for Loop {
             base_i: 0,
             lure_at: 1.1,
             lure_i: 0,
+            boss_at: 20.0,
+            chests: 0,
             meter: 0.0,
             hitstop: 0.0,
             burst_ink: 0.0,
             rank: 0,
             banked: 0.0,
             next_id: 1,
+            atk: 0.0,
+            strikes: 0,
+            freeze: 0.0,
+            freeze_cd: 10.0,
+            slowmo: 0.0,
+            crow_cd: 6.0,
+            overtime: false,
         }
     }
 }
 
-/// A mark: ink with eyes, risen to be shattered. It sits at `u, v` of the visible area and
-/// drifts on a path fixed by its seed, so every day it moves the same way.
+/// A mark: a solid with eyes, risen to be shattered. It sits at `u, v` of the visible area
+/// and moves on a path fixed by its kind and seed, so every day it moves the same way.
 #[derive(Component, Default, Clone, Copy)]
 #[fowlr(default)]
 pub struct Mark {
@@ -114,6 +172,8 @@ pub struct Mark {
     pub flash: f32,
     /// When the all-out attack reaches it, in seconds into the attack; 0 when it is not queued.
     pub struck: f32,
+    /// Times it has come back after escaping.
+    pub again: u32,
 }
 
 /// A Fowlr bird that hunts marks.
@@ -124,59 +184,137 @@ pub struct Familiar {
     pub pos: Vec2,
     pub vel: Vec2,
     pub rest: f32,
+    pub big: bool,
 }
 
 // ---------------------------------------------------------------- skills
 
 pub const K_CORE: usize = 0;
 const K_EDGE: usize = 1;
-const K_SPLASH: usize = 2;
-const K_CRIT: usize = 3;
-const K_CHAIN: usize = 4;
-const K_ALLOUT: usize = 5;
-const K_LONGER: usize = 6;
-const K_MOMENTUM: usize = 7;
-const K_CLOCKWORK: usize = 8;
-const K_ECHO: usize = 9;
-const K_PARADOX: usize = 10;
-const K_FAMILIAR: usize = 11;
-const K_FLOCK: usize = 12;
-const K_GREED: usize = 13;
-const K_LURE: usize = 14;
-const K_GOLD: usize = 15;
-const N: usize = 16;
-const GATES: [usize; 3] = [K_ALLOUT, K_PARADOX, K_GOLD];
-const BREAK_COST: f64 = 10000.0;
+const K_FURY: usize = 2;
+const K_SPLASH: usize = 3;
+const K_CRIT: usize = 4;
+const K_EXEC: usize = 5;
+const K_CHAIN: usize = 6;
+const K_SHRAP: usize = 7;
+const K_ALLOUT: usize = 8;
+const K_SHOW: usize = 9;
+const K_OVERKILL: usize = 10;
+const K_DETONATE: usize = 11;
+const K_MOON: usize = 12;
+const K_LONGER: usize = 13;
+const K_MOMENTUM: usize = 14;
+const K_TAPE: usize = 15;
+const K_CLOCKWORK: usize = 16;
+const K_BULLET: usize = 17;
+const K_ECHO: usize = 18;
+const K_DEJAVU: usize = 19;
+const K_HOURGLASS: usize = 20;
+const K_FREEZE: usize = 21;
+const K_CHAMBER: usize = 22;
+const K_RECALL: usize = 23;
+const K_OVERTIME: usize = 24;
+const K_FAMILIAR: usize = 25;
+const K_FLOCK: usize = 26;
+const K_TALONS: usize = 27;
+const K_SWIFT: usize = 28;
+const K_HAWK: usize = 29;
+const K_RAZOR: usize = 30;
+const K_DIVE: usize = 31;
+const K_MURDER: usize = 32;
+const K_NEST: usize = 33;
+const K_PHOENIX: usize = 34;
+const K_ROC: usize = 35;
+const K_WINGS: usize = 36;
+const K_GREED: usize = 37;
+const K_LURE: usize = 38;
+const K_GOLD: usize = 39;
+const K_KING: usize = 40;
+const K_SCAV: usize = 41;
+const K_JACK: usize = 42;
+const K_INTEREST: usize = 43;
+const K_GOLDEN: usize = 44;
+const K_TREASURE: usize = 45;
+const K_MIDAS: usize = 46;
+const K_ROLLER: usize = 47;
+const K_ALCHEMY: usize = 48;
+const N: usize = 49;
+const GATES: [usize; 4] = [K_MOON, K_OVERTIME, K_WINGS, K_ALCHEMY];
+const BREAK_COST: f64 = 2_000_000.0;
 
 pub struct Skill {
     pub name: &'static str,
     pub code: &'static str,
-    /// 0 the core, 1 strike, 2 time, 3 fowl.
+    /// 0 the core, 1 strike, 2 time, 3 fowl, 4 fortune.
     pub branch: u8,
+    /// Ring of the board, 0 at the core and 5 at the rim, and place within the branch.
+    pub tier: u8,
+    pub slot: f32,
     pub costs: &'static [f64],
     pub parent: usize,
-    /// Landscape position; portrait turns the tree on its side.
-    pub at: (f32, f32),
     pub desc: &'static str,
 }
 
+#[allow(clippy::too_many_arguments)]
+const fn sk(name: &'static str, code: &'static str, branch: u8, tier: u8, slot: f32, costs: &'static [f64], parent: usize, desc: &'static str) -> Skill {
+    Skill { name, code, branch, tier, slot, costs, parent, desc }
+}
+
 pub const SKILLS: [Skill; N] = [
-    Skill { name: "THE LOOP", code: "", branch: 0, costs: &[], parent: K_CORE, at: (960.0, 610.0), desc: "The day you keep living. Master the three paths that end in gold, then break it." },
-    Skill { name: "EDGE", code: "Ed", branch: 1, costs: &[12.0, 50.0, 200.0], parent: K_CORE, at: (750.0, 610.0), desc: "Every strike deals 1 more damage." },
-    Skill { name: "SPLASH", code: "Sp", branch: 1, costs: &[35.0, 160.0], parent: K_EDGE, at: (575.0, 465.0), desc: "Clicks burst wider and strike everything inside." },
-    Skill { name: "ONE MORE", code: "1M", branch: 1, costs: &[45.0, 180.0, 700.0], parent: K_EDGE, at: (575.0, 765.0), desc: "12% chance per level to find a weak point: triple damage, double ink." },
-    Skill { name: "CHAIN", code: "Ch", branch: 1, costs: &[250.0, 1000.0], parent: K_CRIT, at: (380.0, 860.0), desc: "A shattered mark arcs into the nearest one. One more arc per level." },
-    Skill { name: "ALL-OUT", code: "AO", branch: 1, costs: &[900.0], parent: K_SPLASH, at: (360.0, 400.0), desc: "Hits fill a meter. Press Q or tap it to strike every mark at once, for double ink." },
-    Skill { name: "LONGER DAY", code: "Ld", branch: 2, costs: &[20.0, 90.0, 360.0], parent: K_CORE, at: (1150.0, 470.0), desc: "The day lasts 15 seconds longer." },
-    Skill { name: "MOMENTUM", code: "Mo", branch: 2, costs: &[80.0], parent: K_LONGER, at: (1000.0, 300.0), desc: "Combos last twice as long before they break." },
-    Skill { name: "CLOCKWORK", code: "Cw", branch: 2, costs: &[140.0], parent: K_LONGER, at: (1400.0, 560.0), desc: "Clock marks rise. Each one shattered adds 3 seconds to the day." },
-    Skill { name: "ECHO", code: "Ec", branch: 2, costs: &[70.0, 350.0, 1500.0], parent: K_LONGER, at: (1330.0, 320.0), desc: "Yesterday replays beside you: a ghost that strikes what you struck. One more day per level." },
-    Skill { name: "PARADOX", code: "Px", branch: 2, costs: &[700.0], parent: K_ECHO, at: (1600.0, 380.0), desc: "Hold R to rewind. The marks come back; your ink stays. Three times a day." },
-    Skill { name: "FAMILIAR", code: "Fm", branch: 3, costs: &[90.0], parent: K_CORE, at: (1150.0, 770.0), desc: "A Fowlr bird hunts marks beside you." },
-    Skill { name: "FLOCK", code: "Fl", branch: 3, costs: &[400.0, 1800.0], parent: K_FAMILIAR, at: (1000.0, 930.0), desc: "One more bird." },
-    Skill { name: "GREED", code: "Gr", branch: 3, costs: &[55.0, 260.0, 1200.0], parent: K_FAMILIAR, at: (1385.0, 800.0), desc: "Marks spill 50% more ink." },
-    Skill { name: "LURE", code: "Lu", branch: 3, costs: &[110.0, 550.0], parent: K_GREED, at: (1290.0, 965.0), desc: "More marks rise every day." },
-    Skill { name: "GOLD RUSH", code: "Au", branch: 3, costs: &[600.0], parent: K_GREED, at: (1620.0, 690.0), desc: "Gilded marks rise: fast, rare and worth twenty ink." },
+    sk("THE LOOP", "", 0, 0, 0.0, &[], K_CORE, "The day you keep living. Learn the four skills on the rim of the board, then break it."),
+    sk("EDGE", "Ed", 1, 1, 0.0, &[40.0, 140.0, 450.0, 1400.0, 4200.0], K_CORE, "Every strike deals 1 more damage."),
+    sk("FURY", "Fu", 1, 2, -0.5, &[220.0, 800.0, 2600.0, 8000.0], K_EDGE, "Your cursor strikes 35% faster."),
+    sk("SPLASH", "Sp", 1, 2, 0.5, &[300.0, 1200.0, 4500.0], K_EDGE, "Strikes burst wider and hit everything inside."),
+    sk("ONE MORE", "1M", 1, 3, -1.5, &[1200.0, 4500.0, 15000.0], K_FURY, "10% chance per level to find a weak point: triple damage, double ink."),
+    sk("EXECUTE", "Ex", 1, 3, -0.5, &[3000.0], K_FURY, "Marks left with a third of their health shatter on the spot."),
+    sk("CHAIN", "Ch", 1, 3, 0.5, &[1800.0, 7000.0, 24000.0], K_SPLASH, "A shattered mark arcs into the nearest one. One more arc per level."),
+    sk("SHRAPNEL", "Sh", 1, 3, 1.5, &[2400.0, 9000.0], K_SPLASH, "Shattered marks throw shards into the marks around them."),
+    sk("ALL-OUT", "AO", 1, 4, -1.5, &[12000.0, 40000.0, 120000.0], K_CRIT, "Strikes fill a meter. Press Q to hit every mark at once for double ink. Then a faster meter, then triple ink."),
+    sk("SHOWTIME", "St", 1, 4, -0.5, &[30000.0], K_EXEC, "Every weak point you find cuts three more marks."),
+    sk("OVERKILL", "Ok", 1, 4, 0.5, &[20000.0, 70000.0], K_CHAIN, "Damage past a kill leaps to the next mark: half of it, then all of it."),
+    sk("DETONATE", "Dt", 1, 4, 1.5, &[25000.0, 80000.0], K_SHRAP, "Marks you shatter explode and hurt everything near them."),
+    sk("CRIMSON MOON", "CM", 1, 5, 0.0, &[300000.0], K_ALLOUT, "Every 20th strike, a red moon cuts across the screen and hits every mark three times as hard."),
+    sk("LONGER DAY", "Ld", 2, 1, 0.0, &[30.0, 120.0, 420.0, 1500.0], K_CORE, "The day lasts 10 seconds longer."),
+    sk("MOMENTUM", "Mo", 2, 2, -0.5, &[260.0, 1100.0, 4000.0], K_LONGER, "Combos last 50% longer before they break."),
+    sk("TAPE", "Tp", 2, 2, 0.5, &[200.0, 750.0, 2800.0, 9000.0], K_LONGER, "Two more seconds of rewind every day."),
+    sk("CLOCKWORK", "Cw", 2, 3, -1.5, &[1500.0, 9000.0], K_MOMENTUM, "Clock marks rise. Each adds 3 seconds to the day, then 5."),
+    sk("BULLET TIME", "Bt", 2, 3, -0.5, &[3500.0, 14000.0], K_MOMENTUM, "Weak points slow the world to a crawl, half a second per level."),
+    sk("ECHO", "Ec", 2, 3, 0.5, &[1000.0, 5000.0, 20000.0], K_TAPE, "Yesterday replays beside you: a ghost strikes where you struck. One more day per level."),
+    sk("DEJA VU", "Dv", 2, 3, 1.5, &[2800.0], K_TAPE, "Marks that escape come back once."),
+    sk("HOURGLASS", "Hg", 2, 4, -1.5, &[18000.0, 60000.0], K_CLOCKWORK, "Each clock mark you shatter winds a second back onto the rewind tape, then two."),
+    sk("FREEZE FRAME", "Ff", 2, 4, -0.5, &[45000.0, 140000.0], K_BULLET, "Every 14 seconds time stops, and the marks hang still while you work."),
+    sk("ECHO CHAMBER", "EC", 2, 4, 0.5, &[25000.0, 90000.0], K_ECHO, "Ghosts strike twice as hard, then three times."),
+    sk("RECALL", "Rc", 2, 4, 1.5, &[30000.0], K_DEJAVU, "Rewinding uses half the tape."),
+    sk("OVERTIME", "OT", 2, 5, 0.0, &[320000.0], K_FREEZE, "When time runs out on a combo of 25 or more, the day goes on until the combo breaks."),
+    sk("FAMILIAR", "Fm", 3, 1, 0.0, &[90.0], K_CORE, "A Fowlr bird hunts marks beside you."),
+    sk("FLOCK", "Fl", 3, 2, -0.5, &[600.0, 2400.0, 9000.0, 30000.0], K_FAMILIAR, "One more bird."),
+    sk("TALONS", "Ta", 3, 2, 0.5, &[400.0, 1600.0, 6000.0], K_FAMILIAR, "Birds strike for 1 more damage."),
+    sk("SWIFT", "Sw", 3, 3, -1.5, &[2000.0, 8000.0, 26000.0], K_FLOCK, "Birds fly faster and rest less between dives."),
+    sk("HAWKEYE", "He", 3, 3, -0.5, &[3000.0], K_FLOCK, "Birds go for the richest mark on screen first."),
+    sk("RAZOR", "Rz", 3, 3, 0.5, &[2500.0, 10000.0], K_TALONS, "Birds find weak points too, and more often than you."),
+    sk("DIVE BOMB", "Db", 3, 3, 1.5, &[3200.0, 12000.0], K_TALONS, "Bird strikes splash onto every mark nearby."),
+    sk("MURDER", "Mu", 3, 4, -1.5, &[40000.0], K_SWIFT, "Every 15 seconds a murder of crows sweeps the screen and strikes everything."),
+    sk("NEST", "Ne", 3, 4, -0.5, &[15000.0, 50000.0, 150000.0], K_HAWK, "Marks your birds shatter spill 40% more ink."),
+    sk("PHOENIX", "Ph", 3, 4, 0.5, &[35000.0], K_RAZOR, "Marks your birds shatter burst into flame."),
+    sk("ROC", "Ro", 3, 4, 1.5, &[50000.0], K_DIVE, "A giant bird joins the hunt: slow, and three times as strong."),
+    sk("WINGSTORM", "Ws", 3, 5, 0.0, &[280000.0], K_MURDER, "The flock doubles, and every bird strikes twice as hard."),
+    sk("GREED", "Gr", 4, 1, 0.0, &[25.0, 100.0, 360.0, 1200.0, 3800.0], K_CORE, "Marks spill 40% more ink."),
+    sk("LURE", "Lu", 4, 2, -0.5, &[240.0, 900.0, 3200.0, 10000.0], K_GREED, "More marks rise every day."),
+    sk("GOLD RUSH", "Au", 4, 2, 0.5, &[500.0, 2000.0, 7000.0], K_GREED, "Gilded marks rise: fast, rare and worth sixty ink."),
+    sk("COMBO KING", "CK", 4, 3, -1.5, &[2200.0, 8000.0, 25000.0], K_LURE, "The combo bonus keeps growing for 30 more hits."),
+    sk("SCAVENGER", "Sc", 4, 3, -0.5, &[1500.0, 6000.0], K_LURE, "Marks that escape still leave a third of their ink, then two thirds."),
+    sk("JACKPOT", "Jp", 4, 3, 0.5, &[3000.0, 12000.0], K_GOLD, "Now and then a shimmering jackpot rises, worth a hundred and fifty ink."),
+    sk("INTEREST", "In", 4, 3, 1.5, &[4000.0, 15000.0, 50000.0], K_GOLD, "Each day starts with 2% of your bank per level, as ink to keep."),
+    sk("GOLDEN HOUR", "GH", 4, 4, -1.5, &[30000.0], K_KING, "The last 15 seconds of the day spill double ink."),
+    sk("TREASURE", "Tr", 4, 4, -0.5, &[20000.0, 70000.0], K_SCAV, "A treasure chest rises once a day, then twice. Crack it open."),
+    sk("MIDAS", "Md", 4, 4, 0.5, &[40000.0], K_JACK, "Weak points spill five times the ink instead of twice."),
+    sk("HIGH ROLLER", "HR", 4, 4, 1.5, &[25000.0, 90000.0], K_INTEREST, "Rank bonuses are twice as big, then three times."),
+    sk("ALCHEMY", "Al", 4, 5, 0.0, &[350000.0], K_MIDAS, "All ink is doubled."),
+];
+
+/// Skill names in the first save format, in its order, so old saves keep what they learned.
+const OLD_NAMES: [&str; 16] = [
+    "THE LOOP", "EDGE", "SPLASH", "ONE MORE", "CHAIN", "ALL-OUT", "LONGER DAY", "MOMENTUM", "CLOCKWORK", "ECHO", "PARADOX", "FAMILIAR", "FLOCK", "GREED", "LURE", "GOLD RUSH",
 ];
 
 /// What outlives the day.
@@ -201,20 +339,12 @@ impl Default for Save {
 impl Save {
     fn encode(&self) -> String {
         let levels: Vec<String> = self.levels.iter().map(|l| l.to_string()).collect();
-        format!(
-            "1;{};{};{};{};{};{}",
-            self.bank.floor(),
-            self.days,
-            self.best,
-            self.broken as u8,
-            self.spilled.floor(),
-            levels.join(",")
-        )
+        format!("2;{};{};{};{};{};{}", self.bank.floor(), self.days, self.best, self.broken as u8, self.spilled.floor(), levels.join(","))
     }
 
     fn decode(s: &str) -> Option<Save> {
         let p: Vec<&str> = s.split(';').collect();
-        if p.len() != 7 || p[0] != "1" {
+        if p.len() != 7 || !(p[0] == "1" || p[0] == "2") {
             return None;
         }
         let mut save = Save {
@@ -225,8 +355,12 @@ impl Save {
             spilled: p[5].parse().ok()?,
             ..Default::default()
         };
-        for (i, l) in p[6].split(',').enumerate().take(N) {
-            save.levels[i] = l.parse::<u8>().ok()?.min(SKILLS[i].costs.len() as u8);
+        for (i, l) in p[6].split(',').enumerate() {
+            let l = l.parse::<u8>().ok()?;
+            let slot = if p[0] == "1" { OLD_NAMES.get(i).and_then(|n| SKILLS.iter().position(|s| s.name == *n)) } else { (i < N).then_some(i) };
+            if let Some(j) = slot {
+                save.levels[j] = l.min(SKILLS[j].costs.len() as u8);
+            }
         }
         save.levels[K_CORE] = 1;
         Some(save)
@@ -296,10 +430,27 @@ struct Slash {
     jag: bool,
 }
 
+/// A strike on its way to a mark: an arc, a cut or a shard.
 struct Chain {
     target: Entity,
     due: f32,
     from: Vec2,
+    dmg: f32,
+    style: u32,
+}
+
+struct Blast {
+    pos: Vec2,
+    r: f32,
+    dmg: f32,
+    due: f32,
+    color: Color,
+}
+
+/// The crows' pass across the screen.
+struct Sweep {
+    x: f32,
+    hit: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -311,6 +462,9 @@ struct Fx {
     shocks: Vec<Shock>,
     slashes: Vec<Slash>,
     chains: Vec<Chain>,
+    blasts: Vec<Blast>,
+    sweep: Option<Sweep>,
+    moon: Option<f32>,
     inflight: f32,
     bump: f32,
     seed: u32,
@@ -324,13 +478,27 @@ struct Rec {
     clicks: Vec<(f32, Vec2)>,
 }
 
-#[derive(Clone, Default)]
+/// The skill board's state: what is chosen, and how the board is turned.
+#[derive(Clone)]
 struct TreeUi {
     sel: i32,
     bought: Vec<(usize, f32)>,
     denied: (i32, f32),
     shown: f64,
     hold: f32,
+    spin: f32,
+    tilt: f32,
+    zoom: f32,
+    aim: Option<f32>,
+    /// Where a press began, the node under it, and the turn and tilt then.
+    press: Option<(Vec2, i32, f32, f32)>,
+    dragged: bool,
+}
+
+impl Default for TreeUi {
+    fn default() -> Self {
+        TreeUi { sel: -1, bought: Vec::new(), denied: (-1, -10.0), shown: 0.0, hold: 0.0, spin: 0.0, tilt: 0.0, zoom: 1.0, aim: None, press: None, dragged: false }
+    }
 }
 
 thread_local! {
@@ -339,15 +507,13 @@ thread_local! {
     static RECS: RefCell<Vec<Rec>> = const { RefCell::new(Vec::new()) };
     static CUR: RefCell<Rec> = RefCell::new(Rec::default());
     static GHOST_T: Cell<f32> = const { Cell::new(0.0) };
-    static PARADOX_LEFT: Cell<u32> = const { Cell::new(0) };
-    static PARADOX_ON: Cell<bool> = const { Cell::new(false) };
-    static TREE: RefCell<TreeUi> = RefCell::new(TreeUi { sel: -1, denied: (-1, -10.0), ..Default::default() });
+    static TAPE_LEFT: Cell<f32> = const { Cell::new(0.0) };
+    static TREE: RefCell<TreeUi> = RefCell::new(TreeUi::default());
     static STAGE: Cell<u32> = const { Cell::new(0) };
     static BEAT: Cell<i32> = const { Cell::new(-1) };
     static REWIND_FX: Cell<f32> = const { Cell::new(0.0) };
     static FINALE_AT: Cell<Vec2> = const { Cell::new(Vec2::ZERO) };
     static SPARK_AT: Cell<f32> = const { Cell::new(0.0) };
-    static BOT_AT: Cell<f32> = const { Cell::new(0.0) };
 }
 
 fn rnd() -> f32 {
@@ -377,6 +543,10 @@ fn slash(a: Vec2, b: Vec2, width: f32, life: f32, color: Color, jag: bool) {
     FX.with(|fx| fx.borrow_mut().slashes.push(Slash { a, b, age: 0.0, life, width, color, jag }));
 }
 
+fn blast(pos: Vec2, r: f32, dmg: f32, delay: f32, color: Color, clock: f32) {
+    FX.with(|fx| fx.borrow_mut().blasts.push(Blast { pos, r, dmg, due: clock + delay, color }));
+}
+
 // ---------------------------------------------------------------- state
 
 pub fn save() -> Save {
@@ -387,17 +557,28 @@ fn lvl(i: usize) -> u32 {
     SAVE.with(|s| s.borrow().levels[i] as u32)
 }
 
+fn lvf(i: usize) -> f32 {
+    lvl(i) as f32
+}
+
 fn persist() {
     let s = SAVE.with(|s| s.borrow().encode());
     web_save(&s);
 }
 
-/// Reads the save the browser kept.
+/// Reads the save the browser kept. `?rich` fills the bank, for trying the board.
 pub fn load() {
     if let Some(s) = Save::decode(&web_load()) {
-        TREE.with(|t| t.borrow_mut().shown = s.bank);
         SAVE.with(|x| *x.borrow_mut() = s);
     }
+    if web_flag("rich") {
+        SAVE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.bank = s.bank.max(5_000_000.0);
+        });
+    }
+    let bank = save().bank;
+    TREE.with(|t| t.borrow_mut().shown = bank);
 }
 
 fn lp(ctx: &Ctx) -> Loop {
@@ -405,43 +586,52 @@ fn lp(ctx: &Ctx) -> Loop {
 }
 
 fn damage() -> f32 {
-    1.0 + lvl(K_EDGE) as f32
+    1.0 + lvf(K_EDGE)
 }
 
 fn reach() -> f32 {
-    16.0 + 50.0 * lvl(K_SPLASH) as f32
+    16.0 + 45.0 * lvf(K_SPLASH)
+}
+
+/// Strikes per second.
+fn rate() -> f32 {
+    2.6 * (1.0 + 0.35 * lvf(K_FURY))
 }
 
 fn crit_chance() -> f32 {
-    0.12 * lvl(K_CRIT) as f32
+    0.1 * lvf(K_CRIT)
 }
 
 fn window() -> f32 {
-    if lvl(K_MOMENTUM) > 0 { 3.2 } else { 1.6 }
+    1.6 * (1.0 + 0.5 * lvf(K_MOMENTUM))
 }
 
 fn day_length() -> f32 {
-    40.0 + 15.0 * lvl(K_LONGER) as f32
+    40.0 + 10.0 * lvf(K_LONGER)
 }
 
 fn greed() -> f32 {
-    1.0 + 0.5 * lvl(K_GREED) as f32
+    1.0 + 0.4 * lvf(K_GREED)
 }
 
 fn birds() -> u32 {
-    if lvl(K_FAMILIAR) > 0 { 1 + lvl(K_FLOCK) } else { 0 }
+    if lvl(K_FAMILIAR) > 0 { (1 + lvl(K_FLOCK)) * (1 + lvl(K_WINGS)) } else { 0 }
+}
+
+fn tape_max() -> f32 {
+    4.0 + 2.0 * lvf(K_TAPE)
 }
 
 fn combo_mult(c: u32) -> f32 {
-    1.0 + 0.05 * c.min(40) as f32
+    1.0 + 0.05 * c.min(40 + 30 * lvl(K_KING)) as f32
 }
 
 fn mark_r(kind: u32) -> f32 {
-    [64.0, 86.0, 56.0, 52.0][kind as usize]
+    KINDS[kind as usize].r
 }
 
-fn kind_color(kind: u32) -> Color {
-    [RED, RED, CYAN, GOLD][kind as usize]
+fn kind_color(kind: u32, clock: f32, seed: f32) -> Color {
+    if kind == M_JACK { hue(clock * 0.7 + seed) } else { KINDS[kind as usize].color }
 }
 
 fn branch_color(b: u8) -> Color {
@@ -449,18 +639,41 @@ fn branch_color(b: u8) -> Color {
         1 => RED,
         2 => CYAN,
         3 => GOLD,
+        4 => VIOLET,
         _ => PAPER,
     }
+}
+
+fn branch_name(b: u8) -> &'static str {
+    ["", "STRIKE", "TIME", "FOWL", "FORTUNE"][b as usize]
+}
+
+/// A phantom is out of phase for part of every few seconds; strikes pass through it then.
+fn phased(m: &Mark, t: f32) -> bool {
+    m.kind == M_PHANTOM && ((t - m.born) * 2.2 + m.seed * 9.0).sin() < -0.25
 }
 
 fn mark_pos(m: &Mark, vis: Rect, t: f32) -> Vec2 {
     let age = t - m.born;
     let base = vec2(vis.x + m.u * vis.w, vis.y + m.v * vis.h);
     let s = m.seed * 20.0;
-    if m.kind == GILT {
-        base + vec2((age * 2.3 + s).sin() * 260.0, (age * 3.1 + s * 1.3).sin() * 140.0)
-    } else {
-        base + vec2((age * 0.8 + s).sin() * 44.0, (age * 0.6 + s * 0.7).cos() * 30.0)
+    match m.kind {
+        M_GILT => base + vec2((age * 2.3 + s).sin() * 260.0, (age * 3.1 + s * 1.3).sin() * 140.0),
+        M_DART => {
+            let dir = if m.seed < 0.5 { 1.0 } else { -1.0 };
+            let span = vis.w + 300.0;
+            let x = if dir > 0.0 { vis.x - 150.0 + age / m.life * span } else { vis.x + vis.w + 150.0 - age / m.life * span };
+            vec2(x, base.y + (age * 4.0 + s).sin() * 40.0)
+        }
+        M_MINI => {
+            let a = m.seed * TAU;
+            base + vec2(a.cos(), a.sin()) * 170.0 * ease_out_expo(age / 0.5) + vec2((age * 1.7 + s).sin() * 30.0, (age * 1.3 + s).cos() * 24.0)
+        }
+        M_PHANTOM => base + vec2((age * 0.9 + s).sin() * 170.0, (age * 1.8 + s).sin() * 70.0),
+        M_BOSS => base + vec2((age * 0.35 + s).sin() * 420.0, (age * 0.5 + s).cos() * 110.0),
+        M_CHEST => base + vec2(0.0, (age * 2.0).sin() * 14.0),
+        M_BRUTE => base + vec2((age * 0.4 + s).sin() * 30.0, (age * 0.3 + s * 0.7).cos() * 20.0),
+        _ => base + vec2((age * 0.8 + s).sin() * 44.0, (age * 0.6 + s * 0.7).cos() * 30.0),
     }
 }
 
@@ -480,24 +693,26 @@ pub fn rewind_fx() -> f32 {
     REWIND_FX.with(|r| r.get())
 }
 
-/// Called after each rewound frame. With PARADOX the ink stays where it was.
-pub fn on_rewind(ctx: &Ctx, ink_before: f32) {
+/// Whether rewinding may go on: during a day it runs on the day's tape.
+pub fn rewind_ok(ctx: &Ctx) -> bool {
+    ctx.world.res::<Loop>().phase != RUNNING || TAPE_LEFT.with(|t| t.get()) > 0.0
+}
+
+/// Called after each rewound frame. The marks come back; the ink stays where it was, and the
+/// seconds wound back come off the day's tape.
+pub fn on_rewind(ctx: &Ctx, ink_before: f32, t_before: f32) {
     FX.with(|fx| {
         let mut fx = fx.borrow_mut();
         fx.drops.clear();
         fx.chains.clear();
+        fx.blasts.clear();
         fx.inflight = 0.0;
     });
     let mut l = ctx.world.res_mut::<Loop>();
-    if l.phase == RUNNING && lvl(K_PARADOX) > 0 {
-        if !PARADOX_ON.with(|p| p.get()) && PARADOX_LEFT.with(|p| p.get()) > 0 {
-            PARADOX_ON.with(|p| p.set(true));
-            PARADOX_LEFT.with(|p| p.set(p.get() - 1));
-            sfx("ready");
-        }
-        if PARADOX_ON.with(|p| p.get()) {
-            l.ink = l.ink.max(ink_before);
-        }
+    if l.phase == RUNNING {
+        l.ink = l.ink.max(ink_before);
+        let used = (t_before - l.t).max(0.0) * if lvl(K_RECALL) > 0 { 0.5 } else { 1.0 };
+        TAPE_LEFT.with(|x| x.set((x.get() - used).max(0.0)));
     }
     let t = l.t;
     GHOST_T.with(|g| g.set(t));
@@ -508,12 +723,12 @@ pub fn on_rewind(ctx: &Ctx, ink_before: f32) {
     });
 }
 
-pub fn rewind_released() {
-    PARADOX_ON.with(|p| p.set(false));
-}
-
 pub fn ink_now(ctx: &Ctx) -> f32 {
     ctx.world.res::<Loop>().ink
+}
+
+pub fn day_now(ctx: &Ctx) -> f32 {
+    ctx.world.res::<Loop>().t
 }
 
 fn clear<T: Component>(ctx: &Ctx) {
@@ -523,67 +738,105 @@ fn clear<T: Component>(ctx: &Ctx) {
     }
 }
 
-/// Starts a new day.
-fn begin(ctx: &mut Ctx) {
-    clear::<Mark>(ctx);
+fn spawn_birds(ctx: &mut Ctx) {
     clear::<Familiar>(ctx);
-    let sv = save();
-    let day = sv.days + 1;
-    *ctx.world.res_mut::<Loop>() = Loop { phase: RUNNING, day, length: day_length(), ..Default::default() };
     let vis = View::of(ctx).vis();
     for i in 0..birds() {
         let a = i as f32 * 2.1;
-        ctx.world.spawn((Familiar {
-            index: i,
-            pos: vis.center() + vec2(a.cos(), a.sin()) * 200.0,
-            vel: Vec2::ZERO,
-            rest: 0.6 + i as f32 * 0.3,
-        },));
+        ctx.world.spawn((Familiar { index: i, pos: vis.center() + vec2(a.cos(), a.sin()) * 200.0, vel: Vec2::ZERO, rest: 0.6 + i as f32 * 0.2, big: false },));
     }
+    if lvl(K_ROC) > 0 {
+        ctx.world.spawn((Familiar { index: 99, pos: vis.center() - vec2(0.0, 400.0), vel: Vec2::ZERO, rest: 1.5, big: true },));
+    }
+}
+
+/// Starts a new day.
+fn begin(ctx: &mut Ctx) {
+    clear::<Mark>(ctx);
+    let sv = save();
+    let day = sv.days + 1;
+    let interest = if lvl(K_INTEREST) > 0 { (sv.bank as f32 * 0.02 * lvf(K_INTEREST)).min(20000.0 * lvf(K_INTEREST)).floor() } else { 0.0 };
+    *ctx.world.res_mut::<Loop>() = Loop { phase: RUNNING, day, length: day_length(), ink: interest, ..Default::default() };
+    spawn_birds(ctx);
     CUR.with(|c| *c.borrow_mut() = Rec { day, ..Default::default() });
     GHOST_T.with(|g| g.set(0.0));
-    PARADOX_LEFT.with(|p| p.set(3));
+    TAPE_LEFT.with(|t| t.set(tape_max()));
     STAGE.with(|s| s.set(0));
     BEAT.with(|b| b.set(-1));
     FX.with(|fx| {
         let mut fx = fx.borrow_mut();
         fx.splats.clear();
         fx.chains.clear();
+        fx.blasts.clear();
+        fx.sweep = None;
+        fx.moon = None;
     });
     clear_history();
     sfx("day");
+    if interest > 0.0 {
+        let v = View::of(ctx);
+        pop(&format!("INTEREST +{}", fmt(interest as f64)), ink_anchor(&v) + vec2(-60.0, 130.0), 40.0, INK, Some(VIOLET), -0.05, vec2(0.0, 40.0), 2.2, false);
+    }
     let mut s = ctx.world.res_mut::<Site>();
     s.flash = 0.35;
     s.shake = 0.7;
     s.aberration = 0.8;
 }
 
-fn new_mark(stream: u32, i: u32, born: f32, id: u32) -> Mark {
+/// What each day brings that the days before did not.
+fn news(day: u32) -> Option<&'static str> {
+    match day {
+        2 => Some("NEW: DARTS. FAST, AND WORTH IT."),
+        3 => Some("NEW: SPLITTERS, BOMBS, AND A BOSS."),
+        4 => Some("NEW: PHANTOMS. STRIKE WHEN THEY ARE SOLID."),
+        _ => None,
+    }
+}
+
+fn new_mark(stream: u32, i: u32, born: f32, id: u32, day: u32) -> Mark {
     let h = |k: f32| hash(i as f32 * 7.31 + k + stream as f32 * 101.7);
     let r = h(0.5);
-    let kind = if lvl(K_GOLD) > 0 && r < 0.05 {
-        GILT
+    let q = h(4.7);
+    let jack = 0.012 * lvf(K_JACK);
+    let gild = 0.04 * lvf(K_GOLD);
+    let kind = if r < jack {
+        M_JACK
+    } else if r < jack + gild {
+        M_GILT
     } else if lvl(K_CLOCKWORK) > 0 && r > 0.93 {
-        CLOCK
-    } else if r > 0.66 {
-        MASK
+        M_CLOCK
+    } else if day >= 2 && q < 0.12 {
+        M_DART
+    } else if day >= 3 && q < 0.21 {
+        M_SPLITTER
+    } else if day >= 3 && q < 0.29 {
+        M_BOMB
+    } else if day >= 4 && q < 0.37 {
+        M_PHANTOM
+    } else if r > 0.7 {
+        M_BRUTE
     } else {
-        BLOT
+        M_SHADE
     };
-    let hp = [1.0, 3.0, 1.0, 2.0][kind as usize];
+    let k = &KINDS[kind as usize];
     Mark {
         id,
         kind,
-        hp,
-        max_hp: hp,
+        hp: k.hp,
+        max_hp: k.hp,
         u: 0.1 + 0.8 * h(1.1),
         v: 0.24 + 0.64 * h(2.3),
         born,
-        life: [7.0, 9.0, 5.5, 4.5][kind as usize],
+        life: k.life,
         seed: h(3.9),
         flash: 0.0,
         struck: 0.0,
+        again: 0,
     }
+}
+
+fn special(kind: u32, u: f32, v: f32, born: f32, id: u32, hp: f32, seed: f32) -> Mark {
+    Mark { id, kind, hp, max_hp: hp, u, v, born, life: KINDS[kind as usize].life, seed, flash: 0.0, struck: 0.0, again: 0 }
 }
 
 fn spawn_due(ctx: &Ctx) {
@@ -591,9 +844,10 @@ fn spawn_due(ctx: &Ctx) {
     let mut alive = ctx.world.query::<&Mark>().iter().count();
     let mut l = ctx.world.res_mut::<Loop>();
     let mut fresh = Vec::new();
+    let day = l.day;
     while l.t >= l.base_at {
         if alive < cap {
-            fresh.push(new_mark(0, l.base_i, l.base_at, l.next_id));
+            fresh.push(new_mark(0, l.base_i, l.base_at, l.next_id, day));
             l.next_id += 1;
             l.spawned += 1;
             alive += 1;
@@ -605,7 +859,7 @@ fn spawn_due(ctx: &Ctx) {
     if lure > 0 {
         while l.t >= l.lure_at {
             if alive < cap {
-                fresh.push(new_mark(1, l.lure_i, l.lure_at, l.next_id));
+                fresh.push(new_mark(1, l.lure_i, l.lure_at, l.next_id, day));
                 l.next_id += 1;
                 l.spawned += 1;
                 alive += 1;
@@ -613,6 +867,23 @@ fn spawn_due(ctx: &Ctx) {
             l.lure_i += 1;
             l.lure_at += 2.4 / lure as f32;
         }
+    }
+    // A boss every half minute from the third day.
+    if day >= 3 && l.t >= l.boss_at {
+        let at = l.boss_at;
+        fresh.push(special(M_BOSS, 0.5, 0.48, at, l.next_id, 30.0 + 12.0 * day as f32, hash(at)));
+        l.next_id += 1;
+        l.spawned += 1;
+        l.boss_at += 32.0;
+        sfx("boss");
+    }
+    // Treasure, once or twice a day.
+    let chest_times = [12.0, 38.0];
+    while (l.chests as usize) < (lvl(K_TREASURE) as usize).min(2) && l.t >= chest_times[l.chests as usize] {
+        let at = chest_times[l.chests as usize];
+        fresh.push(special(M_CHEST, 0.25 + 0.5 * hash(at * 3.0 + day as f32), 0.4 + 0.3 * hash(at), at, l.next_id, 20.0 + 3.0 * day as f32, hash(at * 7.0)));
+        l.next_id += 1;
+        l.chests += 1;
     }
     drop(l);
     for m in fresh {
@@ -626,13 +897,26 @@ fn strike(ctx: &mut Ctx, v: &View, e: Entity, dmg: f32, src: u32) {
     let Some(mut m) = ctx.world.get::<Mark>(e).map(|m| *m) else { return };
     let vis = v.vis();
     let t = ctx.world.res::<Loop>().t;
+    if phased(&m, t) {
+        return;
+    }
     let clock = ctx.world.res::<Site>().clock;
     let pos = mark_pos(&m, vis, t);
     let r = mark_r(m.kind);
-    let crit = matches!(src, SRC_PLAYER | SRC_GHOST) && hash(clock * 91.7 + m.id as f32 * 3.3) < crit_chance();
+    let chance = match src {
+        SRC_PLAYER | SRC_GHOST => crit_chance(),
+        SRC_BIRD if lvl(K_RAZOR) > 0 => crit_chance() + 0.1 * lvf(K_RAZOR),
+        _ => 0.0,
+    };
+    let crit = hash(clock * 91.7 + m.id as f32 * 3.3 + src as f32) < chance;
     let dmg = if crit { dmg * 3.0 } else { dmg };
     m.hp -= dmg;
     m.flash = 1.0;
+    let mut executed = false;
+    if m.hp > 0.0 && lvl(K_EXEC) > 0 && m.hp <= m.max_hp * if m.kind == M_BOSS { 0.15 } else { 0.34 } {
+        m.hp = 0.0;
+        executed = true;
+    }
     let (combo, ready_now) = {
         let mut l = ctx.world.res_mut::<Loop>();
         l.combo += 1;
@@ -640,40 +924,48 @@ fn strike(ctx: &mut Ctx, v: &View, e: Entity, dmg: f32, src: u32) {
         l.combo_left = window();
         let was = l.meter >= 1.0;
         if lvl(K_ALLOUT) > 0 && l.phase == RUNNING {
-            l.meter = (l.meter + 1.0 / 24.0).min(1.0);
+            l.meter = (l.meter + if lvl(K_ALLOUT) >= 2 { 1.0 / 26.0 } else { 1.0 / 40.0 }).min(1.0);
         }
         if crit {
             l.crits += 1;
             l.hitstop = 0.1;
+            if lvl(K_BULLET) > 0 {
+                l.slowmo = l.slowmo.max(0.5 * lvf(K_BULLET));
+            }
         } else if src == SRC_PLAYER {
-            l.hitstop = l.hitstop.max(0.035);
+            l.hitstop = l.hitstop.max(0.03);
         }
         (l.combo, !was && l.meter >= 1.0)
     };
     let shown = (dmg * 97.0 + hash(clock * 3.1 + m.id as f32) * 30.0) as u32;
     let side = rnd() - 0.5;
-    pop(
-        &shown.to_string(),
-        pos + vec2(side * 40.0, -r * 0.5),
-        if crit { 66.0 } else { 46.0 },
-        if crit { GOLD } else { PAPER },
-        None,
-        side * 0.4,
-        vec2(side * 320.0, -560.0),
-        0.75,
-        true,
-    );
+    if matches!(src, SRC_PLAYER | SRC_GHOST | SRC_BIRD | SRC_MOON) || crit {
+        pop(
+            &shown.to_string(),
+            pos + vec2(side * 40.0, -r * 0.5),
+            if crit { 66.0 } else { 44.0 },
+            if crit { GOLD } else { PAPER },
+            None,
+            side * 0.4,
+            vec2(side * 320.0, -560.0),
+            0.75,
+            true,
+        );
+    }
     if crit {
         pop("ONE MORE!", pos + vec2(0.0, -r - 70.0), 64.0, PAPER, Some(RED), -0.12, vec2(0.0, -70.0), 0.95, false);
         sfx("crit");
         let mut s = ctx.world.res_mut::<Site>();
         s.shake = (s.shake + 0.45).min(1.4);
         s.aberration = s.aberration.max(0.6);
-    } else {
+    } else if src == SRC_PLAYER {
         sfx("hit");
     }
-    throw_sparks(ctx, pos, if crit { 12 } else { 5 }, src != SRC_GHOST);
-    if [10, 25, 50, 100, 200, 500].contains(&combo) {
+    if executed {
+        pop("EXECUTED", pos + vec2(0.0, r + 40.0), 40.0, PAPER, Some(INK), 0.08, vec2(0.0, 60.0), 0.8, false);
+    }
+    throw_sparks(ctx, pos, if crit { 12 } else { 4 }, src != SRC_GHOST);
+    if [10, 25, 50, 100, 200, 500, 1000].contains(&combo) {
         pop(&format!("{combo} HITS!"), pos + vec2(0.0, -r - 140.0), 90.0, INK, Some(GOLD), -0.1, vec2(0.0, -90.0), 1.2, false);
         sfx("combo");
     }
@@ -681,50 +973,82 @@ fn strike(ctx: &mut Ctx, v: &View, e: Entity, dmg: f32, src: u32) {
         pop("ALL-OUT READY", pos + vec2(0.0, r + 80.0), 56.0, PAPER, Some(INK), 0.06, vec2(0.0, -40.0), 1.3, false);
         sfx("ready");
     }
+    if crit && lvl(K_SHOW) > 0 && matches!(src, SRC_PLAYER | SRC_GHOST) {
+        let mut others: Vec<Entity> = marks(ctx).iter().map(|(oe, _)| *oe).filter(|oe| *oe != e).collect();
+        let n = others.len();
+        for i in 0..3.min(n) {
+            let j = (rnd() * others.len() as f32) as usize % others.len();
+            let target = others.swap_remove(j);
+            FX.with(|fx| fx.borrow_mut().chains.push(Chain { target, due: clock + 0.1 + i as f32 * 0.08, from: pos, dmg: damage() * 2.0, style: 1 }));
+        }
+    }
     if m.hp <= 0.0 {
-        kill(ctx, v, e, m, pos, crit, src);
+        kill(ctx, v, e, m, pos, crit, src, -m.hp);
     } else if let Some(mut mm) = ctx.world.get_mut::<Mark>(e) {
         mm.hp = m.hp;
         mm.flash = 1.0;
     }
 }
 
-fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src: u32) {
-    let base = [1.0, 4.0, 1.0, 20.0][m.kind as usize];
+#[allow(clippy::too_many_arguments)]
+fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src: u32, over: f32) {
+    let vis = v.vis();
+    let clock = ctx.world.res::<Site>().clock;
     let gain = {
         let mut l = ctx.world.res_mut::<Loop>();
-        let gain = base * greed() * combo_mult(l.combo) * if crit { 2.0 } else { 1.0 } * if src == SRC_ALLOUT { 2.0 } else { 1.0 };
+        let mut gain = KINDS[m.kind as usize].ink * greed() * combo_mult(l.combo);
+        if crit {
+            gain *= if lvl(K_MIDAS) > 0 { 5.0 } else { 2.0 };
+        }
+        if src == SRC_ALLOUT {
+            gain *= if lvl(K_ALLOUT) >= 3 { 3.0 } else { 2.0 };
+        }
+        if src == SRC_BIRD {
+            gain *= 1.0 + 0.4 * lvf(K_NEST);
+        }
+        if lvl(K_GOLDEN) > 0 && l.length - l.t < 15.0 {
+            gain *= 2.0;
+        }
+        if lvl(K_ALCHEMY) > 0 {
+            gain *= 2.0;
+        }
         l.ink += gain;
-        l.kills += 1;
-        if matches!(src, SRC_GHOST | SRC_BIRD) {
+        if m.kind != M_MINI {
+            l.kills += 1;
+        }
+        if matches!(src, SRC_GHOST | SRC_BIRD | SRC_CROW) {
             l.assists += 1;
         }
         if src == SRC_ALLOUT {
             l.burst_ink += gain;
         }
-        if m.kind == CLOCK {
-            l.length += 3.0;
+        if m.kind == M_CLOCK {
+            l.length += if lvl(K_CLOCKWORK) >= 2 { 5.0 } else { 3.0 };
         }
         gain
     };
+    if m.kind == M_CLOCK && lvl(K_HOURGLASS) > 0 {
+        TAPE_LEFT.with(|t| t.set(t.get() + lvf(K_HOURGLASS)));
+    }
     ctx.world.despawn(e);
     let r = mark_r(m.kind);
-    let color = kind_color(m.kind);
+    let color = kind_color(m.kind, clock, m.seed);
     let anchor = ink_anchor(v);
     let rand: Vec<f32> = (0..80).map(|_| rnd()).collect();
+    let big = m.kind == M_BOSS || m.kind == M_CHEST;
     FX.with(|fx| {
         let mut fx = fx.borrow_mut();
-        for i in 0..10 {
-            let a = rand[i] * TAU;
-            let s = 300.0 + 700.0 * rand[i + 10];
+        for i in 0..if big { 22 } else { 10 } {
+            let a = rand[i % 20] * TAU + i as f32;
+            let s = 300.0 + 700.0 * rand[i % 10 + 10];
             fx.debris.push(Debris {
                 pos,
-                vel: vec2(a.cos(), a.sin()) * s - vec2(0.0, 300.0),
-                rot: rand[i + 20] * TAU,
-                spin: (rand[i + 30] - 0.5) * 20.0,
+                vel: vec2(a.cos(), a.sin()) * s * if big { 1.5 } else { 1.0 } - vec2(0.0, 300.0),
+                rot: rand[i % 10 + 20] * TAU,
+                spin: (rand[i % 10 + 30] - 0.5) * 20.0,
                 age: 0.0,
-                life: 0.6 + 0.4 * rand[i + 40],
-                size: r * (0.25 + 0.35 * rand[i + 50]),
+                life: 0.6 + 0.4 * rand[i % 10 + 40],
+                size: r * (0.25 + 0.35 * rand[i % 10 + 50]) * if big { 0.6 } else { 1.0 },
                 color: if i % 3 == 0 { PAPER } else if i % 3 == 1 { INK } else { color },
             });
         }
@@ -743,7 +1067,7 @@ fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src:
             let n = fx.splats.len() - 40;
             fx.splats.drain(..n);
         }
-        let n = ((gain / 2.0).ceil() as usize).clamp(2, 14);
+        let n = ((gain / 8.0).ceil() as usize).clamp(2, 16);
         for i in 0..n {
             let a = rand[(70 + i) % 80] * TAU;
             fx.drops.push(InkDrop {
@@ -752,42 +1076,82 @@ fn kill(ctx: &mut Ctx, v: &View, e: Entity, m: Mark, pos: Vec2, crit: bool, src:
                 age: -(i as f32) * 0.025,
                 life: 0.55 + 0.25 * rand[(i * 3 + 1) % 80],
                 value: gain / n as f32,
-                color: if m.kind == GILT { GOLD } else if i % 4 == 0 { PAPER } else { RED },
+                color: if matches!(m.kind, M_GILT | M_CHEST | M_JACK) { GOLD } else if i % 4 == 0 { PAPER } else { RED },
             });
         }
         fx.inflight += gain;
         fx.shocks.push(Shock { pos, r: r * 2.6, age: 0.0, life: 0.35, color: PAPER, layer: OVER });
     });
-    if m.kind == CLOCK {
-        pop("+3 SEC", pos + vec2(0.0, -r - 30.0), 60.0, INK, Some(CYAN), -0.08, vec2(0.0, -120.0), 1.1, false);
+    match m.kind {
+        M_CLOCK => pop(&format!("+{} SEC", if lvl(K_CLOCKWORK) >= 2 { 5 } else { 3 }), pos + vec2(0.0, -r - 30.0), 60.0, INK, Some(CYAN), -0.08, vec2(0.0, -120.0), 1.1, false),
+        M_GILT | M_JACK | M_CHEST | M_BOSS => {
+            let label = format!("+{}", fmt(gain as f64));
+            pop(&label, pos + vec2(0.0, -r - 30.0), if big { 96.0 } else { 70.0 }, INK, Some(GOLD), -0.08, vec2(0.0, -120.0), 1.3, false);
+            sfx("gold");
+        }
+        M_SPLITTER => {
+            let t = ctx.world.res::<Loop>().t;
+            let (u, vv) = ((pos.x - vis.x) / vis.w, (pos.y - vis.y) / vis.h);
+            for i in 0..3 {
+                let id = {
+                    let mut l = ctx.world.res_mut::<Loop>();
+                    l.next_id += 1;
+                    l.next_id - 1
+                };
+                ctx.world.spawn((special(M_MINI, u, vv, t, id, 1.0, m.seed + i as f32 / 3.0),));
+            }
+        }
+        _ => {}
     }
-    if m.kind == GILT {
-        pop(&format!("+{}", fmt(gain as f64)), pos + vec2(0.0, -r - 30.0), 70.0, INK, Some(GOLD), -0.08, vec2(0.0, -120.0), 1.1, false);
-        sfx("gold");
+    if big {
+        let mut s = ctx.world.res_mut::<Site>();
+        s.flash = 0.5;
+        s.shake = 1.3;
+        s.aberration = 1.0;
+        drop(s);
+        throw_sparks(ctx, pos, 30, true);
     }
     sfx("kill");
     {
         let mut s = ctx.world.res_mut::<Site>();
         s.shake = (s.shake + 0.16).min(1.2);
     }
-    let arcs = lvl(K_CHAIN);
-    if arcs > 0 && src != SRC_ARC && src != SRC_ALLOUT {
-        let vis = v.vis();
-        let t = ctx.world.res::<Loop>().t;
-        let clock = ctx.world.res::<Site>().clock;
-        let mut others: Vec<(Entity, f32)> = marks(ctx)
-            .iter()
-            .map(|(oe, om)| (*oe, mark_pos(om, vis, t).distance(pos)))
-            .filter(|(_, d)| *d < 700.0)
-            .collect();
-        others.sort_by(|a, b| a.1.total_cmp(&b.1));
-        FX.with(|fx| {
-            let mut fx = fx.borrow_mut();
-            for (i, (oe, _)) in others.iter().take(arcs as usize).enumerate() {
-                fx.chains.push(Chain { target: *oe, due: clock + 0.09 + i as f32 * 0.07, from: pos });
-            }
-        });
+    // What a death sets off.
+    if m.kind == M_BOMB {
+        blast(pos, 270.0, 2.0 + damage(), 0.1, ORANGE, clock);
     }
+    if lvl(K_DETONATE) > 0 && !matches!(src, SRC_BLAST | SRC_SHARD) {
+        blast(pos, 130.0 + 30.0 * lvf(K_DETONATE), 0.5 * damage() * lvf(K_DETONATE), 0.06, RED, clock);
+    }
+    if lvl(K_PHOENIX) > 0 && src == SRC_BIRD {
+        blast(pos, 210.0, 1.0 + damage(), 0.08, ORANGE, clock);
+    }
+    let t = ctx.world.res::<Loop>().t;
+    let mut near: Vec<(Entity, f32)> = marks(ctx).iter().filter(|(_, om)| !phased(om, t)).map(|(oe, om)| (*oe, mark_pos(om, vis, t).distance(pos))).filter(|(_, d)| *d < 700.0).collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        let arcs = lvl(K_CHAIN) as usize;
+        if arcs > 0 && !matches!(src, SRC_ARC | SRC_ALLOUT | SRC_SHARD | SRC_BLAST) {
+            for (i, (oe, _)) in near.iter().take(arcs).enumerate() {
+                fx.chains.push(Chain { target: *oe, due: clock + 0.09 + i as f32 * 0.07, from: pos, dmg: damage(), style: 0 });
+            }
+        }
+        let shards = if lvl(K_SHRAP) > 0 { 1 + 2 * lvl(K_SHRAP) as usize } else { 0 };
+        if shards > 0 && !matches!(src, SRC_SHARD | SRC_BLAST) && !near.is_empty() {
+            for i in 0..shards {
+                let (oe, d) = near[i % near.len()];
+                if d < 420.0 {
+                    fx.chains.push(Chain { target: oe, due: clock + 0.05 + i as f32 * 0.03, from: pos, dmg: 1.0, style: 2 });
+                }
+            }
+        }
+        if lvl(K_OVERKILL) > 0 && over >= 0.5
+            && let Some((oe, _)) = near.first()
+        {
+            fx.chains.push(Chain { target: *oe, due: clock + 0.07, from: pos, dmg: over * 0.5 * lvf(K_OVERKILL), style: 1 });
+        }
+    });
 }
 
 // ---------------------------------------------------------------- update
@@ -805,10 +1169,10 @@ fn panel_rect(v: &View) -> Rect {
 
 fn idle_rect(v: &View) -> Rect {
     let vis = v.vis();
-    if v.portrait { Rect::new(250.0, vis.y + 24.0, 400.0, 84.0) } else { Rect::new(760.0, 24.0, 330.0, 76.0) }
+    if v.portrait { Rect::new(190.0, vis.y + 26.0, 520.0, 130.0) } else { Rect::new(700.0, 22.0, 430.0, 110.0) }
 }
 
-/// The game's per-frame step, before the page draws: time, spawns, input, ghosts, birds,
+/// The game's per-frame step, before the page draws: time, spawns, strikes, ghosts, birds,
 /// and the marks themselves.
 pub fn update(ctx: &mut Ctx) {
     let f = frame_raw(ctx);
@@ -845,11 +1209,27 @@ pub fn update(ctx: &mut Ctx) {
     match l.phase {
         RUNNING => {
             let mut dt = real;
+            let mut stopped = false;
             {
                 let mut lm = ctx.world.res_mut::<Loop>();
                 if lm.hitstop > 0.0 {
                     lm.hitstop -= real;
                     dt *= 0.08;
+                }
+                if lm.freeze > 0.0 {
+                    lm.freeze -= real;
+                    dt = 0.0;
+                } else if lvl(K_FREEZE) > 0 {
+                    lm.freeze_cd -= real;
+                    if lm.freeze_cd <= 0.0 {
+                        lm.freeze = 1.0 + 1.0 * lvf(K_FREEZE);
+                        lm.freeze_cd = 14.0;
+                        stopped = true;
+                    }
+                }
+                if lm.slowmo > 0.0 {
+                    lm.slowmo -= real;
+                    dt *= 0.35;
                 }
                 lm.t += dt;
                 lm.combo_left -= dt;
@@ -863,41 +1243,90 @@ pub fn update(ctx: &mut Ctx) {
                     }
                 }
             }
+            if stopped {
+                sfx("stop");
+                pop("TIME STOP", vis.center() + vec2(0.0, -260.0), 110.0, INK, Some(CYAN), -0.06, vec2(0.0, -30.0), 1.4, false);
+                ctx.world.res_mut::<Site>().aberration = 1.0;
+            }
+            if lvl(K_MURDER) > 0 {
+                let go_now = {
+                    let mut lm = ctx.world.res_mut::<Loop>();
+                    lm.crow_cd -= real;
+                    let due = lm.crow_cd <= 0.0;
+                    if due {
+                        lm.crow_cd = 15.0;
+                    }
+                    due
+                };
+                if go_now {
+                    FX.with(|fx| fx.borrow_mut().sweep = Some(Sweep { x: vis.x - 300.0, hit: Vec::new() }));
+                    sfx("crow");
+                }
+            }
             spawn_due(ctx);
             let t = ctx.world.res::<Loop>().t;
-            // Marks that outstay their life slip away.
+            // Marks that outstay their life slip away, unless they get a second go.
             for (e, m) in marks(ctx) {
                 if t - m.born > m.life {
                     let p = mark_pos(&m, vis, t);
+                    if lvl(K_DEJAVU) > 0 && m.again == 0 && m.kind != M_BOSS {
+                        if let Some(mut mm) = ctx.world.get_mut::<Mark>(e) {
+                            mm.born = t;
+                            mm.again = 1;
+                            mm.u = 1.0 - mm.u;
+                        }
+                        pop("AGAIN", p, 36.0, INK, Some(CYAN), 0.05, vec2(0.0, -80.0), 0.7, false);
+                        continue;
+                    }
                     ctx.world.despawn(e);
                     shock(p, mark_r(m.kind) * 1.4, 0.3, INK, OVER);
-                    pop("ESCAPED", p, 30.0, PAPER.alpha(0.7), None, 0.0, vec2(0.0, -80.0), 0.6, false);
+                    if lvl(K_SCAV) > 0 {
+                        let gain = KINDS[m.kind as usize].ink * greed() * lvf(K_SCAV) / 3.0;
+                        ctx.world.res_mut::<Loop>().ink += gain;
+                        pop(&format!("+{}", fmt(gain as f64)), p, 34.0, VIOLET, None, 0.0, vec2(0.0, -80.0), 0.7, false);
+                    } else {
+                        pop("ESCAPED", p, 30.0, PAPER.alpha(0.7), None, 0.0, vec2(0.0, -80.0), 0.6, false);
+                    }
                 } else if m.flash > 0.0
                     && let Some(mut mm) = ctx.world.get_mut::<Mark>(e)
                 {
                     mm.flash = (mm.flash - real * 6.0).max(0.0);
                 }
             }
-            player_input(ctx, &f, t);
+            player_input(ctx, &f, t, real);
             ghosts(ctx, &v, t);
-            familiars(ctx, &f, t, dt);
+            familiars(ctx, &f, t, real);
             chains(ctx, &v, clock);
+            blasts(ctx, &v, clock);
+            crows(ctx, &v, t, real);
             // The countdown's last ten seconds beat like a heart.
-            let left = ctx.world.res::<Loop>().length - t;
+            let (length, combo, overtime) = {
+                let lm = ctx.world.res::<Loop>();
+                (lm.length, lm.combo, lm.overtime)
+            };
+            let left = length - t;
             let beat = left.ceil() as i32;
-            if left < 10.0 && beat != BEAT.with(|b| b.get()) {
+            if left < 10.0 && left > 0.0 && beat != BEAT.with(|b| b.get()) {
                 BEAT.with(|b| b.set(beat));
                 sfx("beat");
                 ctx.world.res_mut::<Site>().aberration += 0.25;
             }
             if left <= 0.0 {
-                let mut lm = ctx.world.res_mut::<Loop>();
-                lm.phase = TIMEUP;
-                lm.phase_t = 0.0;
-                lm.combo = 0;
-                drop(lm);
-                clear_history();
-                sfx("reset");
+                if lvl(K_OVERTIME) > 0 && combo >= 25 {
+                    if !overtime {
+                        ctx.world.res_mut::<Loop>().overtime = true;
+                        pop("OVERTIME!", vis.center() + vec2(0.0, -240.0), 120.0, INK, Some(GOLD), -0.08, vec2(0.0, -30.0), 1.5, false);
+                        sfx("allout");
+                    }
+                } else {
+                    let mut lm = ctx.world.res_mut::<Loop>();
+                    lm.phase = TIMEUP;
+                    lm.phase_t = 0.0;
+                    lm.combo = 0;
+                    drop(lm);
+                    clear_history();
+                    sfx("reset");
+                }
             }
         }
         ALLOUT => {
@@ -914,7 +1343,12 @@ pub fn update(ctx: &mut Ctx) {
                     slash(p - d, p + d, 26.0, 0.3, PAPER, false);
                     slash(p - d * 0.8, p + d * 0.8, 9.0, 0.3, RED, false);
                     sfx("slash");
-                    strike(ctx, &v, e, 999.0, SRC_ALLOUT);
+                    if let Some(mut mm) = ctx.world.get_mut::<Mark>(e) {
+                        mm.struck = 0.0;
+                        mm.again = 0;
+                    }
+                    let hp = m.hp;
+                    strike(ctx, &v, e, if m.kind == M_BOSS { (damage() * 12.0).min(hp) } else { 999.0 }, SRC_ALLOUT);
                 }
             }
             if pt >= ALLOUT_LEN {
@@ -980,15 +1414,31 @@ pub fn update(ctx: &mut Ctx) {
     // Draw: splats behind the page, marks and debris over it.
     let l = lp(ctx);
     draw_splats(&v, &l);
+    if l.freeze > 0.0 && l.phase == RUNNING {
+        // Stopped time: the world washes cyan and a clock face hangs over it.
+        let k = (l.freeze * 3.0).min(1.0);
+        let r = v.visible;
+        quad4(SHAPE, [r.pos(), r.pos() + vec2(r.w, 0.0), r.pos() + r.size(), r.pos() + vec2(0.0, r.h)], CYAN.alpha(0.12 * k));
+        let c = v.p(vis.center());
+        ring(SHAPE, c, 420.0 * v.scale, 6.0 * v.scale, CYAN.alpha(0.35 * k), 72);
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * TAU;
+            let d = vec2(a.cos(), a.sin());
+            line(SHAPE, c + d * 380.0 * v.scale, c + d * 410.0 * v.scale, 6.0 * v.scale, CYAN.alpha(0.35 * k));
+        }
+    }
     let shrink = if l.phase == TIMEUP { 1.0 - ease_in_out(l.phase_t / 0.9) } else { 1.0 };
     let pointer = f.pointer;
     let mut nearest: Option<(Vec2, f32, f32)> = None;
-    for (_, m) in marks(ctx) {
+    let mut all = marks(ctx);
+    // Far ones first: big marks sit behind small ones.
+    all.sort_by(|a, b| mark_r(b.1.kind).total_cmp(&mark_r(a.1.kind)));
+    for (_, m) in all {
         let p = mark_pos(&m, vis, l.t);
-        draw_mark(&v, &m, p, l.t, shrink, pointer, clock);
+        draw_mark(ctx, &v, &m, p, l.t, shrink, pointer, clock);
         let d = p.distance(pointer);
         let r = mark_r(m.kind);
-        if l.phase == RUNNING && f.present && d < r + reach() && nearest.is_none_or(|(_, nd, _)| d < nd) {
+        if l.phase == RUNNING && f.present && d < r + reach() && !phased(&m, l.t) && nearest.is_none_or(|(_, nd, _)| d < nd) {
             nearest = Some((p, d, r));
         }
     }
@@ -998,45 +1448,51 @@ pub fn update(ctx: &mut Ctx) {
         lock_on(&v, p, r, clock);
     }
     draw_birds(ctx, &v, clock);
-    draw_fx_over(&v);
-    if l.phase == RUNNING && lvl(K_SPLASH) > 0 && f.present && !web_touch() {
-        ring(OVER, v.p(pointer), reach() * v.scale, 2.0 * v.scale, PAPER.alpha(0.3), 40);
+    draw_fx_over(ctx, &v, clock);
+    if l.phase == RUNNING && f.present && !web_touch() {
+        // The strike's reach, and a sweep that fills as the next strike comes round.
+        let c = v.p(pointer);
+        let rr = (reach() + 40.0) * v.scale;
+        ring(OVER, c, rr, 2.0 * v.scale, PAPER.alpha(0.25), 40);
+        let fill = 1.0 - (l.atk * rate()).clamp(0.0, 1.0);
+        let n = (32.0 * fill) as usize;
+        for i in 0..n {
+            let a0 = -FRAC_PI_2 + i as f32 / 32.0 * TAU;
+            let a1 = -FRAC_PI_2 + (i + 1) as f32 / 32.0 * TAU;
+            line(OVER, c + vec2(a0.cos(), a0.sin()) * rr, c + vec2(a1.cos(), a1.sin()) * rr, 5.0 * v.scale, RED.alpha(0.85));
+        }
     }
 }
 
-fn player_input(ctx: &mut Ctx, f: &Frame, t: f32) {
+/// The cursor strikes by itself, a few times a second, at every mark within reach.
+fn player_input(ctx: &mut Ctx, f: &Frame, t: f32, real: f32) {
     let v = f.view;
     let vis = v.vis();
-    // `?bot` plays by itself, for testing: it strikes the oldest mark ten times a second, and
-    // with the all-out meter full it fires it at the next mark.
+    // `?bot` plays by itself, for testing: it holds the pointer on the oldest solid mark, and
+    // with the all-out meter full it fires it.
     let mut f = Frame { ..*f };
     if web_flag("bot") {
-        let clock = ctx.world.res::<Site>().clock;
         let full = ctx.world.res::<Loop>().meter >= 1.0;
         if full && !marks(ctx).is_empty() && ctx.world.res::<Loop>().phase == RUNNING {
             start_allout(ctx);
             return;
         }
-        if let Some((_, m)) = marks(ctx).first().filter(|_| !full) {
+        if let Some((_, m)) = marks(ctx).iter().find(|(_, m)| !phased(m, t)) {
             f.pointer = mark_pos(m, vis, t);
             f.present = true;
-            f.pressed = clock - BOT_AT.with(|b| b.get()) > 0.1;
-            if f.pressed {
-                BOT_AT.with(|b| b.set(clock));
-            }
         }
     }
     let f = &f;
     let reach = reach();
-    let hits: Vec<Entity> = marks(ctx)
+    let all = marks(ctx);
+    let hits: Vec<(Entity, Vec2)> = all
         .iter()
-        .filter(|(_, m)| mark_pos(m, vis, t).distance(f.pointer) < mark_r(m.kind) + reach)
-        .map(|(e, _)| *e)
+        .filter(|(_, m)| !phased(m, t) && mark_pos(m, vis, t).distance(f.pointer) < mark_r(m.kind) + reach)
+        .map(|(e, m)| (*e, mark_pos(m, vis, t)))
         .collect();
-    let over = marks(ctx).iter().any(|(_, m)| mark_pos(m, vis, t).distance(f.pointer) < mark_r(m.kind) + 10.0);
+    let over = all.iter().any(|(_, m)| mark_pos(m, vis, t).distance(f.pointer) < mark_r(m.kind) + 10.0);
     if f.present && over {
         set_blocked(true);
-        clickable();
     }
     let uv = (f.pointer - vis.pos()) / vis.size();
     CUR.with(|c| {
@@ -1044,16 +1500,47 @@ fn player_input(ctx: &mut Ctx, f: &Frame, t: f32) {
         if c.samples.last().is_none_or(|s| t - s.0 >= 1.0 / 30.0) {
             c.samples.push((t, uv));
         }
-        if f.pressed {
-            c.clicks.push((t, uv));
-        }
     });
-    if f.pressed && !hits.is_empty() {
-        set_blocked(true);
-        shock(f.pointer, reach + 40.0, 0.25, RED, OVER);
-        for e in hits {
-            strike(ctx, &v, e, damage(), SRC_PLAYER);
+    let (fire, moon) = {
+        let mut l = ctx.world.res_mut::<Loop>();
+        l.atk = (l.atk - real).max(-1.0);
+        let fire = f.present && l.atk <= 0.0 && !hits.is_empty();
+        let mut moon = false;
+        if fire {
+            l.atk = 1.0 / rate();
+            l.strikes += 1;
+            moon = lvl(K_MOON) > 0 && l.strikes % 20 == 0;
         }
+        (fire, moon)
+    };
+    if !fire {
+        return;
+    }
+    CUR.with(|c| c.borrow_mut().clicks.push((t, uv)));
+    set_blocked(true);
+    shock(f.pointer, reach + 30.0, 0.2, RED, OVER);
+    for (e, p) in hits {
+        let a = rnd() * PI;
+        let d = vec2(a.cos(), a.sin()) * (mark_r(0) * 1.6);
+        slash(p - d, p + d, 16.0, 0.16, PAPER, false);
+        slash(p - d * 0.8, p + d * 0.8, 5.0, 0.16, RED, false);
+        strike(ctx, &v, e, damage(), SRC_PLAYER);
+    }
+    if moon {
+        crimson_moon(ctx, &v);
+    }
+}
+
+fn crimson_moon(ctx: &mut Ctx, v: &View) {
+    FX.with(|fx| fx.borrow_mut().moon = Some(0.0));
+    sfx("moon");
+    {
+        let mut s = ctx.world.res_mut::<Site>();
+        s.shake = 1.2;
+        s.aberration = 1.0;
+    }
+    for (e, _) in marks(ctx) {
+        strike(ctx, v, e, damage() * 3.0, SRC_MOON);
     }
 }
 
@@ -1077,17 +1564,14 @@ fn ghosts(ctx: &mut Ctx, v: &View, t: f32) {
             }
         }
     });
+    let dmg = damage() * (1.0 + lvf(K_CHAMBER));
     for p in strikes {
         shock(p, 70.0, 0.3, CYAN, OVER);
         sfx("ghost");
         let reach = reach();
-        let hits: Vec<Entity> = marks(ctx)
-            .iter()
-            .filter(|(_, m)| mark_pos(m, vis, t).distance(p) < mark_r(m.kind) + reach)
-            .map(|(e, _)| *e)
-            .collect();
+        let hits: Vec<Entity> = marks(ctx).iter().filter(|(_, m)| mark_pos(m, vis, t).distance(p) < mark_r(m.kind) + reach).map(|(e, _)| *e).collect();
         for e in hits {
-            strike(ctx, v, e, damage(), SRC_GHOST);
+            strike(ctx, v, e, dmg, SRC_GHOST);
         }
     }
 }
@@ -1137,39 +1621,57 @@ fn familiars(ctx: &mut Ctx, f: &Frame, t: f32, dt: f32) {
     if all.is_empty() || dt <= 0.0 {
         return;
     }
-    let ms = marks(ctx);
+    let ms: Vec<(Entity, Mark)> = marks(ctx).into_iter().filter(|(_, m)| !phased(m, t)).collect();
+    let swift = lvf(K_SWIFT);
+    let hawk = lvl(K_HAWK) > 0;
     for (e, mut b) in all {
         let home = f.pointer + rotate(vec2(150.0, 0.0), t * 2.0 + b.index as f32 * 2.1);
         let mut accel = (home - b.pos) * 14.0 - b.vel * 4.0;
         let mut hit = None;
         if b.rest > 0.0 {
             b.rest -= dt;
-        } else if let Some((me, mm)) = ms.iter().min_by(|a, c| {
-            mark_pos(&a.1, vis, t).distance(b.pos).total_cmp(&mark_pos(&c.1, vis, t).distance(b.pos))
-        }) {
-            let mp = mark_pos(mm, vis, t);
-            let to = mp - b.pos;
-            let d = to.length();
-            accel = to / d.max(1.0) * 6500.0 - b.vel * 1.5;
-            if d < mark_r(mm.kind) + 20.0 {
-                hit = Some(*me);
-                b.rest = 0.8;
-                let dir = to / d.max(1.0);
-                b.vel = -dir * 700.0 + vec2(-dir.y, dir.x) * 500.0;
+        } else {
+            let dist = |m: &Mark| mark_pos(m, vis, t).distance(b.pos);
+            let target = if hawk {
+                ms.iter().max_by(|a, c| KINDS[a.1.kind as usize].ink.total_cmp(&KINDS[c.1.kind as usize].ink).then(dist(&c.1).total_cmp(&dist(&a.1))))
+            } else {
+                ms.iter().min_by(|a, c| dist(&a.1).total_cmp(&dist(&c.1)))
+            };
+            if let Some((me, mm)) = target {
+                let mp = mark_pos(mm, vis, t);
+                let to = mp - b.pos;
+                let d = to.length();
+                accel = to / d.max(1.0) * 6500.0 * (1.0 + 0.25 * swift) * if b.big { 0.55 } else { 1.0 } - b.vel * 1.5;
+                if d < mark_r(mm.kind) + if b.big { 70.0 } else { 20.0 } {
+                    hit = Some((*me, mp));
+                    b.rest = if b.big { 1.4 } else { 0.8 * (1.0 - 0.22 * swift) };
+                    let dir = to / d.max(1.0);
+                    b.vel = -dir * 700.0 + vec2(-dir.y, dir.x) * 500.0;
+                }
             }
         }
         b.vel += accel * dt;
+        let cap = if b.big { 1300.0 } else { 1800.0 * (1.0 + 0.2 * swift) };
         let sp = b.vel.length();
-        if sp > 1800.0 {
-            b.vel *= 1800.0 / sp;
+        if sp > cap {
+            b.vel *= cap / sp;
         }
         b.pos += b.vel * dt;
         if let Some(mut bm) = ctx.world.get_mut::<Familiar>(e) {
             *bm = b;
         }
-        if let Some(me) = hit {
-            shock(b.pos, 60.0, 0.25, GOLD, OVER);
-            strike(ctx, &v, me, damage(), SRC_BIRD);
+        if let Some((me, mp)) = hit {
+            let dmg = (damage() + lvf(K_TALONS)) * if b.big { 3.0 } else { 1.0 } * if lvl(K_WINGS) > 0 { 2.0 } else { 1.0 };
+            shock(b.pos, if b.big { 160.0 } else { 60.0 }, 0.25, GOLD, OVER);
+            strike(ctx, &v, me, dmg, SRC_BIRD);
+            if lvl(K_DIVE) > 0 {
+                let r = 60.0 + 60.0 * lvf(K_DIVE);
+                shock(mp, r, 0.3, GOLD, OVER);
+                let near: Vec<Entity> = marks(ctx).iter().filter(|(oe, om)| *oe != me && mark_pos(om, vis, t).distance(mp) < r + mark_r(om.kind)).map(|(oe, _)| *oe).collect();
+                for oe in near {
+                    strike(ctx, &v, oe, dmg * 0.5, SRC_BIRD);
+                }
+            }
         }
     }
 }
@@ -1185,10 +1687,74 @@ fn chains(ctx: &mut Ctx, v: &View, clock: f32) {
     for c in due {
         let Some(m) = ctx.world.get::<Mark>(c.target).map(|m| *m) else { continue };
         let p = mark_pos(&m, v.vis(), t);
-        slash(c.from, p, 10.0, 0.3, CYAN, true);
-        slash(c.from, p, 4.0, 0.3, PAPER, true);
+        let src = match c.style {
+            0 => {
+                slash(c.from, p, 10.0, 0.3, CYAN, true);
+                slash(c.from, p, 4.0, 0.3, PAPER, true);
+                SRC_ARC
+            }
+            1 => {
+                let d = (p - c.from).normalize_or_zero() * 160.0;
+                slash(p - d, p + d, 22.0, 0.25, PAPER, false);
+                slash(p - d, p + d, 8.0, 0.25, RED, false);
+                SRC_ARC
+            }
+            _ => {
+                slash(c.from, p, 6.0, 0.18, GOLD, false);
+                SRC_SHARD
+            }
+        };
         sfx("slash");
-        strike(ctx, v, c.target, damage(), SRC_ARC);
+        strike(ctx, v, c.target, c.dmg, src);
+    }
+}
+
+fn blasts(ctx: &mut Ctx, v: &View, clock: f32) {
+    let due: Vec<Blast> = FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        let (now, later): (Vec<Blast>, Vec<Blast>) = fx.blasts.drain(..).partition(|b| clock >= b.due);
+        fx.blasts = later;
+        now
+    });
+    let vis = v.vis();
+    let t = ctx.world.res::<Loop>().t;
+    for b in due {
+        shock(b.pos, b.r, 0.4, b.color, OVER);
+        shock(b.pos, b.r * 0.6, 0.3, PAPER, OVER);
+        let (rot, seed) = (rnd() * TAU, rnd() * 100.0);
+        FX.with(|fx| fx.borrow_mut().splats.push(Splat { pos: b.pos, r: b.r * 0.5, rot, seed, color: b.color, age: 0.0 }));
+        throw_sparks(ctx, b.pos, 14, true);
+        sfx("boom");
+        {
+            let mut s = ctx.world.res_mut::<Site>();
+            s.shake = (s.shake + 0.5).min(1.4);
+        }
+        let hits: Vec<Entity> = marks(ctx).iter().filter(|(_, m)| mark_pos(m, vis, t).distance(b.pos) < b.r + mark_r(m.kind) * 0.5).map(|(e, _)| *e).collect();
+        for e in hits {
+            strike(ctx, v, e, b.dmg, SRC_BLAST);
+        }
+    }
+}
+
+/// The crows' sweep: a wall of wings crossing left to right, striking each mark it passes.
+fn crows(ctx: &mut Ctx, v: &View, t: f32, dt: f32) {
+    let vis = v.vis();
+    let Some(x) = FX.with(|fx| fx.borrow().sweep.as_ref().map(|s| s.x)) else { return };
+    let x = x + 2600.0 * dt;
+    let hit: Vec<u32> = FX.with(|fx| fx.borrow().sweep.as_ref().map(|s| s.hit.clone()).unwrap_or_default());
+    let fresh: Vec<(Entity, u32)> = marks(ctx).iter().filter(|(_, m)| mark_pos(m, vis, t).x < x && !hit.contains(&m.id)).map(|(e, m)| (*e, m.id)).collect();
+    FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        if x > vis.x + vis.w + 400.0 {
+            fx.sweep = None;
+        } else if let Some(s) = fx.sweep.as_mut() {
+            s.x = x;
+            s.hit.extend(fresh.iter().map(|(_, id)| *id));
+        }
+    });
+    let dmg = damage() * 2.0 + birds() as f32;
+    for (e, _) in fresh {
+        strike(ctx, v, e, dmg, SRC_CROW);
     }
 }
 
@@ -1214,6 +1780,11 @@ fn start_allout(ctx: &mut Ctx) {
     s.aberration = 1.0;
 }
 
+fn rank_bonus(rank: u32) -> f32 {
+    let base = [1.0, 1.0, 1.1, 1.25, 1.5][rank.min(4) as usize];
+    1.0 + (base - 1.0) * (1.0 + lvf(K_ROLLER))
+}
+
 fn end_day(ctx: &mut Ctx) {
     let mut l = lp(ctx);
     let ratio = l.kills as f32 / l.spawned.max(1) as f32;
@@ -1226,8 +1797,7 @@ fn end_day(ctx: &mut Ctx) {
     } else {
         1
     };
-    let bonus = [1.0, 1.0, 1.1, 1.25, 1.5][l.rank as usize];
-    l.banked = l.ink * bonus;
+    l.banked = l.ink * rank_bonus(l.rank);
     l.phase = RESULTS;
     l.phase_t = 0.0;
     let day = l.day;
@@ -1249,7 +1819,11 @@ fn end_day(ctx: &mut Ctx) {
             r.remove(0);
         }
     });
-    FX.with(|fx| fx.borrow_mut().splats.clear());
+    FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        fx.splats.clear();
+        fx.sweep = None;
+    });
     STAGE.with(|s| s.set(0));
     *ctx.world.res_mut::<Loop>() = l;
 }
@@ -1257,7 +1831,7 @@ fn end_day(ctx: &mut Ctx) {
 // ---------------------------------------------------------------- drawing: world
 
 fn tick_fx(ctx: &mut Ctx, v: &View, dt: f32) {
-    let anchor = ink_anchor(v);
+    let _ = v;
     let mut arrived = false;
     FX.with(|fx| {
         let mut fx = fx.borrow_mut();
@@ -1301,9 +1875,14 @@ fn tick_fx(ctx: &mut Ctx, v: &View, dt: f32) {
             s.age += dt;
         }
         fx.slashes.retain(|s| s.age < s.life);
+        if let Some(m) = fx.moon.as_mut() {
+            *m += dt;
+        }
+        if fx.moon.is_some_and(|m| m > 0.7) {
+            fx.moon = None;
+        }
         fx.bump = approach(fx.bump, 0.0, 9.0, dt);
     });
-    let _ = anchor;
     if arrived {
         sfx("coin");
     }
@@ -1341,8 +1920,9 @@ fn draw_splats(v: &View, l: &Loop) {
     });
 }
 
-fn draw_fx_over(v: &View) {
-    FX.with(|fx| {
+fn draw_fx_over(ctx: &mut Ctx, v: &View, clock: f32) {
+    let vis = v.vis();
+    let (sweep, moon) = FX.with(|fx| {
         let fx = fx.borrow();
         for d in &fx.debris {
             let k = 1.0 - d.age / d.life;
@@ -1375,7 +1955,63 @@ fn draw_fx_over(v: &View) {
                 line(OVER, v.p(s.a), v.p(s.a.lerp(s.b, grow)), w, s.color);
             }
         }
+        (fx.sweep.as_ref().map(|s| s.x), fx.moon)
     });
+    // The crows: a ragged wall of wings with a dark wake.
+    if let Some(x) = sweep {
+        let k = kit();
+        let wake = [v.p(vec2(x - 420.0, vis.y)), v.p(vec2(x + 40.0, vis.y)), v.p(vec2(x - 40.0, vis.y + vis.h)), v.p(vec2(x - 500.0, vis.y + vis.h))];
+        quad4(OVER, wake, INK.alpha(0.3));
+        for i in 0..14 {
+            let y = vis.y + (i as f32 + 0.5) / 14.0 * vis.h;
+            let lag = hash(i as f32 * 3.7) * 160.0;
+            let flap = 1.0 + (clock * 22.0 + i as f32).sin() * 0.2;
+            let s = 90.0 + 40.0 * hash(i as f32);
+            let p = vec2(x - lag, y + (clock * 9.0 + i as f32).sin() * 20.0);
+            ctx.draw.image(OVER, k.mark, v.r(Rect::new(p.x + 8.0, p.y + 8.0, s * flap, s))).anchor(0.5, 0.5).rot(0.3).tint(RED).z(3.0);
+            ctx.draw.image(OVER, k.mark, v.r(Rect::new(p.x, p.y, s * flap, s))).anchor(0.5, 0.5).rot(0.3).tint(INK).z(3.0);
+        }
+    }
+    // The red moon: a crescent that sweeps across and fades.
+    if let Some(age) = moon {
+        let k = age / 0.7;
+        let c = vec2(vis.x + vis.w * (0.15 + 0.7 * ease_out_expo(k * 1.4)), vis.y + vis.h * 0.5);
+        let r = vis.h * 0.55;
+        let fade = 1.0 - ease_in_out((k - 0.4) / 0.6);
+        let n = 40;
+        let mut pts = Vec::new();
+        for i in 0..=n {
+            let a = -FRAC_PI_2 + i as f32 / n as f32 * PI;
+            pts.push(c + vec2(a.cos(), a.sin()) * r);
+        }
+        for i in (0..=n).rev() {
+            let a = -FRAC_PI_2 + i as f32 / n as f32 * PI;
+            pts.push(c + vec2(-r * 0.35, 0.0) + vec2(a.cos() * 0.8, a.sin()) * r);
+        }
+        let layer: Vec<Vec2> = pts.iter().map(|p| v.p(*p)).collect();
+        for i in 0..n {
+            let j = 2 * n + 1 - i;
+            quad4(TOP, [layer[i], layer[i + 1], layer[j - 1], layer[j]], RED.alpha(0.85 * fade));
+        }
+        for w in layer[..=n].windows(2) {
+            line(TOP, w[0], w[1], 8.0 * v.scale, PAPER.alpha(fade));
+        }
+    }
+}
+
+fn eyes(v: &View, p: Vec2, r: f32, look: Vec2, alpha: f32, angry: bool, white: Color) {
+    for s in [-1.0f32, 1.0] {
+        let c = p + vec2(s * r * 0.32, -r * 0.06);
+        let ew = if angry { r * 0.2 } else { r * 0.18 };
+        poly(OVER, &almond(c, ew, ew * 0.62, s * 0.4).iter().map(|q| v.p(*q)).collect::<Vec<_>>(), INK.alpha(alpha));
+        poly(OVER, &almond(c, ew * 0.8, ew * 0.48, s * 0.4).iter().map(|q| v.p(*q)).collect::<Vec<_>>(), white.alpha(alpha));
+        disc(OVER, v.p(c + look * r * 0.05), r * 0.065 * v.scale, INK.alpha(alpha), 10);
+        if angry {
+            let b0 = c + vec2(-s * r * 0.2, -r * 0.2);
+            let b1 = c + vec2(s * r * 0.14, -r * 0.1);
+            line(OVER, v.p(b0), v.p(b1), r * 0.08 * v.scale, INK.alpha(alpha));
+        }
+    }
 }
 
 fn almond(c: Vec2, w: f32, h: f32, rot: f32) -> Vec<Vec2> {
@@ -1385,104 +2021,166 @@ fn almond(c: Vec2, w: f32, h: f32, rot: f32) -> Vec<Vec2> {
         .collect()
 }
 
-fn draw_mark(v: &View, m: &Mark, pos: Vec2, t: f32, shrink: f32, pointer: Vec2, clock: f32) {
+#[allow(clippy::too_many_arguments)]
+fn draw_mark(ctx: &mut Ctx, v: &View, m: &Mark, pos: Vec2, t: f32, shrink: f32, pointer: Vec2, clock: f32) {
+    let kd = &KINDS[m.kind as usize];
     let age = t - m.born;
     let grow = ease_out_back(age / 0.35) * shrink;
     if grow <= 0.01 {
         return;
     }
     let left = m.life - age;
-    let blink = if left < 1.5 { 0.45 + 0.55 * ((clock * 26.0).sin() * 0.5 + 0.5) } else { 1.0 };
-    let squash = vec2(1.0 + m.flash * 0.3, 1.0 - m.flash * 0.22);
-    let r = mark_r(m.kind) * grow * v.scale;
-    let p = v.p(pos);
-    let boil = (clock * 9.0).floor();
-    let white = m.flash > 0.45;
-    let body = if white { PAPER } else { INK };
-    let look = (pointer - pos).normalize_or_zero() * r * 0.05;
-    let sq = |q: Vec2| p + (q - p) * squash;
+    let blink = if left < 1.5 { 0.55 + 0.45 * ((clock * 26.0).sin() * 0.5 + 0.5) } else { 1.0 };
+    let alpha = blink * if phased(m, t) { 0.25 } else { 1.0 };
+    let r = kd.r * grow * (1.0 + m.flash * 0.2);
+    let col = kind_color(m.kind, clock, m.seed);
+    let s0 = m.seed * 40.0;
+    // A halo in the mark's own colour lifts it off whatever is behind.
+    burst(OVER, v.p(pos), r * 0.95 * v.scale, r * 1.5 * v.scale, 9, m.seed * 9.0 + (clock * 8.0).floor(), clock * 0.4, col.alpha(0.24 * alpha));
+    let kick = m.flash * 0.9;
+    let rot = match m.kind {
+        M_CLOCK => Mat3::from_rotation_y((age * 1.3 + s0).sin() * 0.55 + kick) * Mat3::from_rotation_x((age * 0.9).cos() * 0.25),
+        M_BRUTE | M_CHEST => Mat3::from_rotation_y((age * 0.8 + s0).sin() * 0.5 + kick * 0.5) * Mat3::from_rotation_x(-0.28 + (age * 0.7).cos() * 0.1),
+        M_DART => {
+            let dir = if m.seed < 0.5 { 1.0 } else { -1.0 };
+            Mat3::from_rotation_z(dir * FRAC_PI_2 * 0.6) * Mat3::from_rotation_y(age * 14.0)
+        }
+        M_BOSS => Mat3::from_rotation_y(age * 0.5 + kick) * Mat3::from_rotation_x(0.3 + (age * 0.4).sin() * 0.2),
+        _ => Mat3::from_rotation_y(age * (0.9 + m.seed) + s0 + kick) * Mat3::from_rotation_x(age * 0.6 + s0 * 0.5),
+    };
+    let solid = Solid::new(pos, r, rot);
+    solid.draw(OVER, v, kd.shape, col, alpha, 5.0, if m.flash > 0.45 { 1.0 } else { 0.0 });
+    let look = (pointer - pos).normalize_or_zero();
     match m.kind {
-        BLOT | MASK => {
-            let big = m.kind == MASK;
-            burst(OVER, p + vec2(9.0, 11.0) * v.scale, r * 0.7, r * 1.08, 11, m.seed + boil, clock * 0.3, INK.alpha(0.35 * blink));
-            let outer: Vec<Vec2> = {
-                let n = if big { 26 } else { 22 };
-                (0..n)
-                    .map(|i| {
-                        let a = i as f32 / n as f32 * TAU + clock * 0.3;
-                        let j = 0.75 + 0.5 * hash(m.seed * 31.0 + i as f32 * 1.37 + boil);
-                        let rr = if i % 2 == 0 { r * 1.08 * j } else { r * 0.74 };
-                        sq(p + vec2(a.cos(), a.sin()) * rr)
-                    })
-                    .collect()
-            };
-            poly(OVER, &outer, body.alpha(blink));
-            if !white {
-                burst(OVER, p, r * 0.42, r * 0.68, 7, m.seed * 7.0 + boil, -clock * 0.5, kind_color(m.kind).alpha(blink));
+        M_SHADE | M_SPLITTER | M_MINI | M_JACK => eyes(v, pos, r, look, alpha, false, PAPER),
+        M_BOSS => {
+            eyes(v, pos, r * 0.8, look, alpha, true, GOLD);
+            // The boss's health, in a bar over it.
+            let w = 300.0;
+            let at = pos + vec2(-w * 0.5, -r * 1.6);
+            slab(OVER, v.r(Rect::new(at.x - 6.0, at.y - 6.0, w + 12.0, 34.0)), 8.0 * v.scale, INK);
+            slab(OVER, v.r(Rect::new(at.x, at.y, w * (m.hp / m.max_hp).clamp(0.0, 1.0), 22.0)), 6.0 * v.scale, RED);
+            let k = kit();
+            text(ctx, v, at + vec2(0.0, -26.0), Txt::new(OVERTEXT, k.anton, 30.0, PAPER).anchor(0.0, 0.5).rot(-0.04), "THE WARDEN");
+        }
+        M_PHANTOM => {
+            for s in [-1.0f32, 1.0] {
+                let c = pos + vec2(s * r * 0.28, -r * 0.05);
+                poly(OVER, &almond(c, r * 0.16, r * 0.22, s * 0.2).iter().map(|q| v.p(*q)).collect::<Vec<_>>(), INK.alpha(alpha));
             }
-            if big {
+        }
+        M_BRUTE => {
+            // A red mask on the front face, cracking as it takes damage.
+            if solid.facing(vec3(0.0, 0.0, -1.0)) {
                 let shape = [
                     (-1.0, -0.2), (-0.6, -0.62), (-0.2, -0.42), (0.0, -0.55), (0.2, -0.42), (0.6, -0.62),
                     (1.0, -0.2), (0.78, 0.25), (0.3, 0.42), (0.0, 0.3), (-0.3, 0.42), (-0.78, 0.25),
                 ];
-                let pts: Vec<Vec2> = shape.iter().map(|(x, y)| sq(p + vec2(x * r * 0.86, y * r * 0.8 - r * 0.05))).collect();
-                poly(OVER, &pts, if white { RED } else { PAPER }.alpha(blink));
+                let on = |x: f32, y: f32| v.p(solid.point(vec3(x * 0.5, y * 0.5 - 0.02, -0.63)));
+                let pts: Vec<Vec2> = shape.iter().map(|(x, y)| on(*x, *y)).collect();
+                poly(OVER, &pts, RED.alpha(alpha));
                 for s in [-1.0f32, 1.0] {
-                    let c = p + vec2(s * r * 0.4, -r * 0.08);
-                    poly(OVER, &almond(c, r * 0.2, r * 0.13, s * 0.35), INK.alpha(blink));
-                    disc(OVER, c + look, r * 0.075, RED.alpha(blink), 10);
+                    let hole: Vec<Vec2> = (0..8).map(|i| {
+                        let a = i as f32 / 8.0 * TAU;
+                        on(s * 0.42 + a.cos() * 0.2, -0.12 + a.sin() * 0.12)
+                    }).collect();
+                    poly(OVER, &hole, INK.alpha(alpha));
+                    disc(OVER, on(s * 0.42 + look.x * 0.06, -0.12 + look.y * 0.04), r * 0.06 * v.scale, GOLD.alpha(alpha), 8);
                 }
-                // Cracks for the damage it has taken.
-                let cracks = ((m.max_hp - m.hp).max(0.0) * 2.0) as usize;
+                let cracks = ((m.max_hp - m.hp).max(0.0) * 1.5) as usize;
                 for c in 0..cracks.min(6) {
                     let a = hash(m.seed + c as f32 * 5.1) * TAU;
-                    let a0 = p + vec2(a.cos(), a.sin()) * r * 0.15;
-                    let a1 = p + vec2((a + 0.3).cos(), (a + 0.3).sin()) * r * 0.55;
-                    let a2 = p + vec2((a - 0.1).cos(), (a - 0.1).sin()) * r * 0.85;
-                    line(OVER, a0, a1, 3.0 * v.scale, INK);
-                    line(OVER, a1, a2, 2.5 * v.scale, INK);
-                }
-            } else {
-                for s in [-1.0f32, 1.0] {
-                    let c = p + vec2(s * r * 0.3, -r * 0.06);
-                    poly(OVER, &almond(c, r * 0.2, r * 0.12, s * 0.4), PAPER.alpha(blink));
-                    disc(OVER, c + look, r * 0.06, INK.alpha(blink), 8);
-                }
-            }
-            if m.max_hp > 1.0 {
-                for i in 0..m.max_hp as usize {
-                    let q = p + vec2((i as f32 - (m.max_hp - 1.0) * 0.5) * 18.0 * v.scale, -r * 1.25);
-                    let col = if (i as f32) < m.hp { RED } else { INK.alpha(0.5) };
-                    quad4(OVER, [q + vec2(0.0, -7.0) * v.scale, q + vec2(7.0, 0.0) * v.scale, q + vec2(0.0, 7.0) * v.scale, q + vec2(-7.0, 0.0) * v.scale], col);
+                    let p0 = on(a.cos() * 0.15, a.sin() * 0.15);
+                    let p1 = on((a + 0.3).cos() * 0.55, (a + 0.3).sin() * 0.55);
+                    let p2 = on((a - 0.1).cos() * 0.95, (a - 0.1).sin() * 0.95);
+                    line(OVER, p0, p1, 4.0 * v.scale, INK);
+                    line(OVER, p1, p2, 3.0 * v.scale, INK);
                 }
             }
         }
-        CLOCK => {
-            disc(OVER, p + vec2(8.0, 10.0) * v.scale, r, INK.alpha(0.35), 24);
-            disc(OVER, p, r, if white { PAPER } else { INK }, 24);
-            ring(OVER, p, r * 0.9, r * 0.16, CYAN.alpha(blink), 28);
+        M_CLOCK => {
+            let z = if solid.facing(vec3(0.0, 0.0, -1.0)) { -0.24 } else { 0.24 };
+            let on = |x: f32, y: f32| v.p(solid.point(vec3(x, y, z)));
+            let face: Vec<Vec2> = (0..20).map(|i| {
+                let a = i as f32 / 20.0 * TAU;
+                on(a.cos() * 0.78, a.sin() * 0.78)
+            }).collect();
+            poly(OVER, &face, PAPER.alpha(alpha));
             for i in 0..12 {
                 let a = i as f32 / 12.0 * TAU;
-                let d = vec2(a.cos(), a.sin());
-                line(OVER, p + d * r * 0.58, p + d * r * 0.72, 3.0 * v.scale, PAPER);
+                line(OVER, on(a.cos() * 0.56, a.sin() * 0.56), on(a.cos() * 0.7, a.sin() * 0.7), 3.0 * v.scale, INK);
             }
             let h1 = clock * 6.0 + m.seed * 9.0;
             let h2 = clock * 0.5;
-            line(OVER, p, p + vec2(h1.cos(), h1.sin()) * r * 0.6, 4.0 * v.scale, PAPER);
-            line(OVER, p, p + vec2(h2.cos(), h2.sin()) * r * 0.4, 6.0 * v.scale, RED);
-            disc(OVER, p, r * 0.1, RED, 10);
+            line(OVER, on(0.0, 0.0), on(h1.cos() * 0.6, h1.sin() * 0.6), 4.0 * v.scale, INK);
+            line(OVER, on(0.0, 0.0), on(h2.cos() * 0.4, h2.sin() * 0.4), 6.0 * v.scale, RED);
         }
-        _ => {
-            for i in 1..5 {
-                let back = v.p(mark_pos(m, Rect::new(0.0, 0.0, 0.0, 0.0), t - i as f32 * 0.03) - mark_pos(m, Rect::new(0.0, 0.0, 0.0, 0.0), t) + pos);
-                disc(OVER, back, r * 0.5 * (1.0 - i as f32 * 0.2), GOLD.alpha(0.35), 10);
-            }
-            burst(OVER, p, r * 0.5, r * 1.25, 4, 2.0, clock * 3.0, if white { PAPER } else { GOLD });
-            burst(OVER, p, r * 0.3, r * 0.75, 4, 3.0, -clock * 2.0 + 0.4, PAPER);
+        M_BOMB => {
+            // A lit fuse, and a skull of a face.
+            let top = pos + vec2(0.0, -r * 0.95);
+            let tip = top + vec2(r * 0.25, -r * 0.45);
+            line(OVER, v.p(top), v.p(tip), 7.0 * v.scale, INK);
+            line(OVER, v.p(top), v.p(tip), 3.0 * v.scale, PAPER);
+            let fl = 0.8 + 0.4 * (clock * 40.0).sin();
+            burst(OVER, v.p(tip), r * 0.12 * v.scale, r * 0.42 * fl * v.scale, 6, clock * 30.0, clock * 9.0, GOLD);
+            burst(OVER, v.p(tip), r * 0.06 * v.scale, r * 0.22 * fl * v.scale, 5, clock * 20.0, -clock * 7.0, ORANGE);
             for s in [-1.0f32, 1.0] {
-                let c = p + vec2(s * r * 0.2, -r * 0.02);
-                poly(OVER, &almond(c, r * 0.14, r * 0.09, s * 0.4), INK);
+                disc(OVER, v.p(pos + vec2(s * r * 0.28, -r * 0.05)), r * 0.16 * v.scale, PAPER.alpha(alpha), 10);
+                disc(OVER, v.p(pos + vec2(s * r * 0.28, -r * 0.02) + look * r * 0.05), r * 0.08 * v.scale, INK.alpha(alpha), 8);
             }
+            line(OVER, v.p(pos + vec2(-r * 0.25, r * 0.35)), v.p(pos + vec2(r * 0.25, r * 0.35)), 5.0 * v.scale, PAPER.alpha(alpha));
+        }
+        M_CHEST => {
+            if solid.facing(vec3(0.0, 0.0, -1.0)) {
+                let on = |x: f32, y: f32| v.p(solid.point(vec3(x, y, -0.56)));
+                for x in [-0.55f32, 0.55] {
+                    line(OVER, on(x, -0.6), on(x, 0.6), 10.0 * v.scale, INK);
+                }
+                line(OVER, on(-0.85, -0.15), on(0.85, -0.15), 6.0 * v.scale, INK);
+                let lock: Vec<Vec2> = (0..10).map(|i| {
+                    let a = i as f32 / 10.0 * TAU;
+                    on(a.cos() * 0.14, 0.05 + a.sin() * 0.16)
+                }).collect();
+                poly(OVER, &lock, INK);
+                disc(OVER, on(0.0, 0.03), r * 0.04 * v.scale, GOLD, 8);
+            }
+            let tw = (clock * 3.0 + m.seed * 10.0).sin() * 0.5 + 0.5;
+            burst(OVER, v.p(pos + vec2(r * 0.7, -r * 0.7)), 3.0 * v.scale, r * 0.3 * tw * v.scale, 4, 0.0, 0.0, PAPER);
+        }
+        M_GILT => {
+            for i in 0..3 {
+                let a = clock * 2.0 + i as f32 * 2.1;
+                let q = pos + vec2(a.cos(), a.sin()) * r * 1.3;
+                let tw = (clock * 9.0 + i as f32).sin() * 0.5 + 0.5;
+                burst(OVER, v.p(q), 2.0 * v.scale, r * 0.25 * tw * v.scale, 4, 0.0, 0.0, PAPER);
+            }
+        }
+        M_DART => {
+            let dir = if m.seed < 0.5 { 1.0 } else { -1.0 };
+            for i in 0..4 {
+                let y = pos.y + (i as f32 - 1.5) * r * 0.35;
+                let len = r * (1.6 + hash(i as f32 + (clock * 20.0).floor()) * 1.4);
+                line(OVER, v.p(vec2(pos.x - dir * r * 0.9, y)), v.p(vec2(pos.x - dir * (r * 0.9 + len), y)), 4.0 * v.scale, ORANGE.alpha(0.7 * alpha));
+            }
+        }
+        _ => {}
+    }
+    if m.max_hp > 1.0 && m.kind != M_BOSS {
+        let n = m.max_hp.ceil() as usize;
+        if n <= 6 {
+            for i in 0..n {
+                let q = v.p(pos + vec2((i as f32 - (n as f32 - 1.0) * 0.5) * 20.0, -r * 1.35));
+                let col = if (i as f32) < m.hp { RED } else { INK.alpha(0.5) };
+                let s = 8.0 * v.scale;
+                quad4(OVER, [q + vec2(0.0, -s), q + vec2(s, 0.0), q + vec2(0.0, s), q + vec2(-s, 0.0)], INK);
+                let s = 6.0 * v.scale;
+                quad4(OVER, [q + vec2(0.0, -s), q + vec2(s, 0.0), q + vec2(0.0, s), q + vec2(-s, 0.0)], col);
+            }
+        } else {
+            let w = 160.0;
+            let at = pos + vec2(-w * 0.5, -r * 1.4);
+            slab(OVER, v.r(Rect::new(at.x - 4.0, at.y - 4.0, w + 8.0, 20.0)), 5.0 * v.scale, INK);
+            slab(OVER, v.r(Rect::new(at.x, at.y, w * (m.hp / m.max_hp).clamp(0.0, 1.0), 12.0)), 4.0 * v.scale, GOLD);
         }
     }
 }
@@ -1509,11 +2207,15 @@ fn draw_birds(ctx: &mut Ctx, v: &View, clock: f32) {
     let k = kit();
     for b in all {
         let ang = b.vel.y.atan2(b.vel.x);
-        let flap = 1.0 + (clock * 18.0 + b.index as f32).sin() * 0.12;
+        let flap = 1.0 + (clock * if b.big { 9.0 } else { 18.0 } + b.index as f32).sin() * 0.12;
         for i in (0..4).rev() {
             let p = b.pos - b.vel * 0.025 * i as f32;
-            let size = 76.0 * (1.0 - i as f32 * 0.15);
-            let col = if i == 0 { GOLD } else { GOLD.alpha(0.25) };
+            let size = if b.big { 190.0 } else { 76.0 } * (1.0 - i as f32 * 0.15);
+            let col = if b.big { RED } else { GOLD };
+            let col = if i == 0 { col } else { col.alpha(0.25) };
+            if i == 0 {
+                ctx.draw.image(OVER, k.mark, v.r(Rect::new(p.x + 6.0, p.y + 8.0, size * flap, size))).anchor(0.5, 0.5).rot(ang * 0.25).tint(INK.alpha(0.6)).z(3.0);
+            }
             ctx.draw
                 .image(OVER, k.mark, v.r(Rect::new(p.x, p.y, size * flap, size)))
                 .anchor(0.5, 0.5)
@@ -1542,7 +2244,7 @@ pub fn hud(ctx: &mut Ctx) {
     match l.phase {
         IDLE => {
             if page != LOOP {
-                idle_panel(ctx, &f);
+                launcher(ctx, &f);
             }
         }
         RUNNING | ALLOUT => {
@@ -1551,7 +2253,7 @@ pub fn hud(ctx: &mut Ctx) {
             }
             day_panel(ctx, &f, &l);
             combo_panel(ctx, &f, &l);
-            if l.phase == RUNNING && l.t < 1.9 {
+            if l.phase == RUNNING && l.t < 2.2 {
                 day_banner(ctx, &f, &l);
             }
         }
@@ -1618,9 +2320,8 @@ fn draw_pops(ctx: &mut Ctx, v: &View) {
             quad4(TOP, p.slab(v, Rect::new(-b.x * 0.5, -b.y * 0.5, b.x, b.y), size * 0.15, 0.0), pc);
             ptext(ctx, v, &p, vec3(0.0, 0.0, -6.0), t.rot(0.0), &s, vec3(size * 0.01, size * 0.012, size * 0.04), 5, INK);
             continue;
-        } else {
-            text(ctx, v, at + vec2(4.0, 5.0), t.color(INK), &s);
         }
+        text(ctx, v, at + vec2(4.0, 5.0), t.color(INK), &s);
         text(ctx, v, at, t, &s);
     }
 }
@@ -1634,28 +2335,106 @@ fn affordable() -> bool {
     }) || (!sv.broken && GATES.iter().all(|g| sv.levels[*g] > 0) && sv.bank >= BREAK_COST)
 }
 
-fn idle_panel(ctx: &mut Ctx, f: &Frame) {
+/// The loop's emblem: a clock coin turning in 3D, its name orbiting it on a tilted ring. The
+/// ring's far half passes behind the coin. `layers` are back shapes, back text, front shapes
+/// and front text.
+#[allow(clippy::too_many_arguments)]
+fn emblem(ctx: &mut Ctx, v: &View, ring_plane: &Persp, size: f32, t: f32, hot: f32, layers: [Layer; 4], label_scale: f32) {
+    let k = kit();
+    let at = ring_plane.at;
+    let rr = size * 1.5;
+    let phase = -t * (0.7 + hot * 2.0);
+    // The orbit's track: dashes, far half behind the coin.
+    let n = 48;
+    let mut front = Vec::new();
+    for i in 0..n {
+        if i % 2 == 1 {
+            continue;
+        }
+        let a0 = i as f32 / n as f32 * TAU;
+        let a1 = (i + 1) as f32 / n as f32 * TAU;
+        let p0 = vec3(a0.cos() * rr * 1.18, a0.sin() * rr * 1.18, 0.0);
+        let p1 = vec3(a1.cos() * rr * 1.18, a1.sin() * rr * 1.18, 0.0);
+        let seg = (v.p(ring_plane.project3(p0)), v.p(ring_plane.project3(p1)));
+        if ring_plane.depth(p0) > 0.0 {
+            line(layers[0], seg.0, seg.1, 3.0 * v.scale, GOLD.alpha(0.5));
+        } else {
+            front.push(seg);
+        }
+    }
+    let tt = Txt::new(layers[3], k.anton, size * 0.6 * label_scale, PAPER).anchor(0.5, 0.5);
+    orbit_text(ctx, v, ring_plane, rr, phase, tt, "THE LOOP \u{b7} THE LOOP \u{b7} ", layers[1], layers[3]);
+    // The coin, with a clock on its face.
+    let flip = hot * (t * 7.0).sin() * 0.3;
+    let rot = Mat3::from_rotation_y((t * 0.8).sin() * 0.45 + flip) * Mat3::from_rotation_x((t * 0.6).cos() * 0.25 - 0.15);
+    let s = Solid::new(at, size, rot);
+    s.draw(layers[2], v, COIN, RED, 1.0, 4.0, 0.0);
+    let z = if s.facing(vec3(0.0, 0.0, -1.0)) { -0.24 } else { 0.24 };
+    let on = |x: f32, y: f32| v.p(s.point(vec3(x, y, z)));
+    let face: Vec<Vec2> = (0..24).map(|i| {
+        let a = i as f32 / 24.0 * TAU;
+        on(a.cos() * 0.8, a.sin() * 0.8)
+    }).collect();
+    poly(layers[2], &face, INK);
+    for i in 0..12 {
+        let a = i as f32 / 12.0 * TAU;
+        let len = if i % 3 == 0 { 0.5 } else { 0.62 };
+        line(layers[2], on(a.cos() * len, a.sin() * len), on(a.cos() * 0.72, a.sin() * 0.72), if i % 3 == 0 { 4.0 } else { 2.5 } * v.scale, PAPER);
+    }
+    // The hands run backwards: it is a loop.
+    let h1 = -t * 2.4 * (1.0 + hot * 3.0) - FRAC_PI_2;
+    let h2 = -t * 0.2 - FRAC_PI_2;
+    line(layers[2], on(0.0, 0.0), on(h1.cos() * 0.66, h1.sin() * 0.66), 3.5 * v.scale, RED);
+    line(layers[2], on(0.0, 0.0), on(h2.cos() * 0.42, h2.sin() * 0.42), 6.0 * v.scale, PAPER);
+    let hub: Vec<Vec2> = (0..10).map(|i| {
+        let a = i as f32 / 10.0 * TAU;
+        on(a.cos() * 0.1, a.sin() * 0.1)
+    }).collect();
+    poly(layers[2], &hub, RED);
+    for (a, b) in front {
+        line(layers[2], a, b, 3.0 * v.scale, GOLD.alpha(0.9));
+    }
+}
+
+/// The way into the game when no day is running: the emblem and a plate to start a day.
+fn launcher(ctx: &mut Ctx, f: &Frame) {
     let v = &f.view;
     let k = kit();
     let r = idle_rect(v);
     let sv = save();
     let hot = f.present && r.contains(f.pointer);
-    let pulse = 1.0 + (f.t * 4.0).sin() * 0.03;
-    let lean = 14.0 * v.scale;
-    slab(TOP, v.r(Rect::new(r.x + 8.0, r.y + 7.0, r.w, r.h)), lean, if hot { INK } else { RED });
-    slab(TOP, v.r(r), lean, if hot { RED } else { INK });
-    outline(TOP, &slab_quad(v, r, 14.0), 2.0 * v.scale, PAPER.alpha(0.85));
-    let c = vec2(r.x + 42.0, r.y + r.h * 0.5);
-    ring(TOP, v.p(c), 22.0 * v.scale * pulse, 4.0 * v.scale, PAPER, 28);
-    let a1 = -f.t * 3.0;
-    let a2 = -f.t * 0.4;
-    line(TOP, v.p(c), v.p(c + vec2(a1.cos(), a1.sin()) * 16.0), 3.0 * v.scale, RED);
-    line(TOP, v.p(c), v.p(c + vec2(a2.cos(), a2.sin()) * 11.0), 4.0 * v.scale, PAPER);
-    let ts = if v.portrait { 44.0 } else { 36.0 };
-    text(ctx, v, vec2(r.x + 78.0, r.y + r.h * 0.4), Txt::new(TOPTEXT, k.abril, ts, PAPER).anchor(0.0, 0.5).rot(-0.03), "THE LOOP");
-    let sub = if sv.days == 0 { "PLAY  [L]".to_string() } else { format!("DAY {}  [L]", sv.days + 1) };
-    let ss = if v.portrait { 20.0 } else { 14.0 };
-    text(ctx, v, vec2(r.x + 80.0, r.y + r.h * 0.78), Txt::new(TOPTEXT, k.monob, ss, if hot { PAPER } else { GOLD }).anchor(0.0, 0.5), &sub);
+    let hv = if hot { 1.0 } else { 0.0 };
+    let por = v.portrait;
+    let es = if por { 58.0 } else { 50.0 };
+    let ec = vec2(r.x + es * 1.2, r.y + r.h * 0.52);
+    // The plate, leaning back toward the emblem.
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
+    };
+    let px = ec.x + es * 1.5;
+    let pw = r.x + r.w - px;
+    let mut pp = Persp::new(vec2(px, r.y + r.h * 0.5), -0.32 + hv * 0.2, 0.06, -0.04).toward(ptr, ec, 600.0, 0.15);
+    pp.focal = 900.0;
+    let ph = r.h * 0.74;
+    quad4(TOP, pp.slab(v, Rect::new(10.0, -ph * 0.5 + 10.0, pw, ph), 14.0, 16.0), if hot { INK } else { RED });
+    quad4(TOP, pp.slab(v, Rect::new(0.0, -ph * 0.5, pw, ph), 14.0, 0.0), if hot { RED } else { INK });
+    let face = pp.slab(v, Rect::new(0.0, -ph * 0.5, pw, ph), 14.0, 0.0);
+    outline(TOP, &face, 2.0 * v.scale, PAPER.alpha(0.85));
+    let big = if sv.days == 0 { "PLAY".to_string() } else { format!("DAY  {:02}", sv.days + 1) };
+    let bt = Txt::new(TOPTEXT, k.abril, if por { 64.0 } else { 52.0 }, PAPER).anchor(0.0, 0.5).shear(-0.12);
+    ptext(ctx, v, &pp, vec3(es * 0.9, -ph * 0.12, -4.0), bt, &big, vec3(0.6, 0.8, 2.5), 5, if hot { INK } else { RED });
+    let sub = if sv.days == 0 { "40-SECOND TIME LOOP  [L]" } else { "THE SAME DAY AGAIN  [L]" };
+    let st = Txt::new(TOPTEXT, k.monob, if por { 19.0 } else { 14.0 }, if hot { PAPER } else { GOLD }).anchor(0.0, 0.5);
+    ptext(ctx, v, &pp, vec3(es * 0.95, ph * 0.3, -4.0), st, sub, Vec3::ZERO, 0, INK);
+    // The emblem over the plate's end.
+    let mut ring = Persp::new(ec, 0.12, -0.92, -0.32).toward(ptr, ec, 700.0, 0.2);
+    ring.focal = 700.0;
+    // A first visit: the emblem glows to say it can be played.
+    if sv.days == 0 {
+        burst(OVER, v.p(ec), es * 1.1 * v.scale, es * 1.9 * v.scale, 10, 2.0, f.t * 0.6, GOLD.alpha(0.5 + 0.3 * (f.t * 5.0).sin()));
+    }
+    emblem(ctx, v, &ring, es, f.t, hv, [OVER, OVERTEXT, TOP, TOPTEXT], 1.0);
     if hot {
         clickable();
         if f.pressed {
@@ -1663,16 +2442,9 @@ fn idle_panel(ctx: &mut Ctx, f: &Frame) {
             begin(ctx);
         }
     }
-    if sv.days == 0 {
-        let tag = vec2(r.x + r.w - 20.0, r.y + r.h + 6.0);
-        let bob = (f.t * 5.0).sin() * 4.0;
-        let tt = Txt::new(TOPTEXT, k.anton, if v.portrait { 24.0 } else { 18.0 }, INK).anchor(0.5, 0.5).rot(0.08);
-        let sz = text_size(ctx, v, &tt, "A GAME, IF YOU WANT ONE");
-        slab_turned(TOP, v.p(tag + vec2(-sz.x * 0.5, bob)), (sz + vec2(22.0, 8.0)) * v.scale, 6.0 * v.scale, 0.08, GOLD);
-        text(ctx, v, tag + vec2(-sz.x * 0.5, bob), tt, "A GAME, IF YOU WANT ONE");
-    } else {
-        let br = Rect::new(r.x + r.w + 14.0, r.y + 12.0, if v.portrait { 140.0 } else { 118.0 }, r.h - 24.0);
-        if button(ctx, f, br, "SKILLS", if v.portrait { 28.0 } else { 22.0 }, false, None, (TOP, TOPTEXT)) {
+    if sv.days > 0 {
+        let br = Rect::new(r.x + r.w + 16.0, r.y + r.h * 0.5 - if por { 34.0 } else { 28.0 }, if por { 150.0 } else { 124.0 }, if por { 68.0 } else { 56.0 });
+        if button(ctx, f, br, "SKILLS", if por { 30.0 } else { 24.0 }, false, None, (TOP, TOPTEXT)) {
             go(ctx, LOOP, f.pointer);
         }
         if affordable() {
@@ -1680,17 +2452,6 @@ fn idle_panel(ctx: &mut Ctx, f: &Frame) {
             disc(TOP, v.p(d), (9.0 + (f.t * 8.0).sin() * 2.0) * v.scale, GOLD, 14);
         }
     }
-}
-
-fn slab_quad(v: &View, r: Rect, lean: f32) -> [Vec2; 4] {
-    let r = v.r(r);
-    let lean = lean * v.scale;
-    [
-        vec2(r.x + lean, r.y),
-        vec2(r.x + r.w + lean, r.y),
-        vec2(r.x + r.w - lean, r.y + r.h),
-        vec2(r.x - lean, r.y + r.h),
-    ]
 }
 
 fn fmt(n: f64) -> String {
@@ -1704,6 +2465,12 @@ fn fmt(n: f64) -> String {
         out.push(ch);
     }
     out
+}
+
+fn slab_quad(v: &View, r: Rect, lean: f32) -> [Vec2; 4] {
+    let r = v.r(r);
+    let lean = lean * v.scale;
+    [vec2(r.x + lean, r.y), vec2(r.x + r.w + lean, r.y), vec2(r.x + r.w - lean, r.y + r.h), vec2(r.x - lean, r.y + r.h)]
 }
 
 fn day_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
@@ -1721,10 +2488,18 @@ fn day_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     text(ctx, v, vec2(r.x + 30.0, r.y + 24.0), Txt::new(TOPTEXT, k.anton, 18.0, PAPER.alpha(0.7)).anchor(0.0, 0.5), "DAY");
     text(ctx, v, vec2(r.x + 26.0, r.y + 62.0), Txt::new(TOPTEXT, k.abril, 58.0, RED).anchor(0.0, 0.5).rot(-0.05), &format!("{:02}", l.day));
     let secs = left.ceil() as u32;
-    let clock = if secs >= 60 { format!("{}:{:02}", secs / 60, secs % 60) } else { format!("{secs}") };
+    let clock = if l.overtime && left <= 0.0 {
+        "OT".to_string()
+    } else if secs >= 60 {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    } else {
+        format!("{secs}")
+    };
     let beat = if urgent { 1.0 + (1.0 - left.fract()).powi(3) * 0.25 } else { 1.0 };
-    text(ctx, v, vec2(r.x + 230.0, r.y + 54.0), Txt::new(TOPTEXT, k.abril, 62.0, if urgent { RED } else { PAPER }).anchor(0.5, 0.5).scale(beat), &clock);
-    text(ctx, v, vec2(r.x + 230.0, r.y + 92.0), Txt::new(TOPTEXT, k.monob, 12.0, PAPER.alpha(0.6)).anchor(0.5, 0.5), "SECONDS LEFT");
+    let tcol = if l.freeze > 0.0 { CYAN } else if urgent { RED } else { PAPER };
+    text(ctx, v, vec2(r.x + 230.0, r.y + 54.0), Txt::new(TOPTEXT, k.abril, 62.0, tcol).anchor(0.5, 0.5).scale(beat), &clock);
+    let under = if l.freeze > 0.0 { "TIME STOPPED" } else if l.overtime && left <= 0.0 { "UNTIL THE COMBO BREAKS" } else { "SECONDS LEFT" };
+    text(ctx, v, vec2(r.x + 230.0, r.y + 92.0), Txt::new(TOPTEXT, k.monob, 12.0, PAPER.alpha(0.6)).anchor(0.5, 0.5), under);
     // Time drains as a bar along the bottom edge.
     let frac = (left / l.length).clamp(0.0, 1.0);
     let bar = Rect::new(r.x + 18.0, r.y + r.h - 8.0, (r.w - 36.0) * frac, 6.0);
@@ -1735,14 +2510,8 @@ fn day_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     });
     let shown = (l.ink - inflight).max(0.0);
     text(ctx, v, vec2(r.x + r.w - 30.0, r.y + 24.0), Txt::new(TOPTEXT, k.anton, 18.0, PAPER.alpha(0.7)).anchor(1.0, 0.5), "INK");
-    text(
-        ctx,
-        v,
-        vec2(r.x + r.w - 28.0, r.y + 62.0),
-        Txt::new(TOPTEXT, k.anton, 50.0, GOLD).anchor(1.0, 0.5).scale(1.0 + bump * 0.25),
-        &fmt(shown as f64),
-    );
-    // Under the panel: the all-out meter, then what is helping.
+    text(ctx, v, vec2(r.x + r.w - 28.0, r.y + 62.0), Txt::new(TOPTEXT, k.anton, 50.0, GOLD).anchor(1.0, 0.5).scale(1.0 + bump * 0.25), &fmt(shown as f64));
+    // Under the panel: the all-out meter, the rewind tape, then what is helping.
     let mut y = r.y + r.h + 14.0;
     if lvl(K_ALLOUT) > 0 {
         let mr = Rect::new(r.x + 20.0, y, r.w - 40.0, 24.0);
@@ -1760,6 +2529,38 @@ fn day_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         }
         y += 34.0;
     }
+    // The tape: seconds of the day that can still be rewound. Hold R, or hold the tape itself.
+    if l.phase == RUNNING {
+        let tape = TAPE_LEFT.with(|t| t.get());
+        let max = tape_max();
+        let tr = Rect::new(r.x + 20.0, y, r.w - 40.0, if v.portrait { 44.0 } else { 34.0 });
+        let hot = f.present && tr.contains(f.pointer);
+        let on = rewinding() > 0.5;
+        if hot && f.down && tape > 0.0 {
+            set_rewind(true);
+        }
+        if hot {
+            clickable();
+            set_blocked(true);
+        }
+        slab(TOP, v.r(Rect::new(tr.x + 5.0, tr.y + 5.0, tr.w, tr.h)), 8.0 * v.scale, if on { RED } else { INK.alpha(0.6) });
+        slab(TOP, v.r(tr), 8.0 * v.scale, if on { PAPER } else { INK.alpha(0.9) });
+        slab(TOP, v.r(Rect::new(tr.x + 3.0, tr.y + 3.0, (tr.w - 6.0) * (tape / max).clamp(0.0, 1.0), tr.h - 6.0)), 6.0 * v.scale, if tape <= 0.0 { INK } else if on { RED } else { CYAN.alpha(0.45) });
+        // Two reels turning, backward while it rewinds.
+        for (i, x) in [tr.x + 26.0, tr.x + tr.w - 26.0].iter().enumerate() {
+            let c = v.p(vec2(*x, tr.y + tr.h * 0.5));
+            let a = f.t * if on { -14.0 } else { 1.0 } + i as f32;
+            ring(TOP, c, tr.h * 0.3 * v.scale, 3.0 * v.scale, if on { INK } else { PAPER }, 16);
+            for j in 0..3 {
+                let b = a + j as f32 * TAU / 3.0;
+                line(TOP, c, c + vec2(b.cos(), b.sin()) * tr.h * 0.3 * v.scale, 2.5 * v.scale, if on { INK } else { PAPER });
+            }
+        }
+        let label = if tape <= 0.0 { "TAPE SPENT".to_string() } else if web_touch() { format!("HOLD TO REWIND  {tape:.1}s") } else { format!("HOLD R TO REWIND  {tape:.1}s") };
+        let lt = Txt::new(TOPTEXT, k.monob, if v.portrait { 19.0 } else { 14.0 }, if on { INK } else { PAPER }).anchor(0.5, 0.5);
+        text(ctx, v, vec2(tr.x + tr.w * 0.5, tr.y + tr.h * 0.5), lt, &label);
+        y += tr.h + 14.0;
+    }
     let mut bits = Vec::new();
     let echoes = lvl(K_ECHO).min(RECS.with(|r| r.borrow().len() as u32));
     if echoes > 0 {
@@ -1768,15 +2569,12 @@ fn day_panel(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     if birds() > 0 {
         bits.push(format!("{} BIRD{}", birds(), if birds() > 1 { "S" } else { "" }));
     }
-    if lvl(K_PARADOX) > 0 {
-        bits.push(format!("PARADOX x{}  [R]", PARADOX_LEFT.with(|p| p.get())));
-    }
     if !bits.is_empty() {
         let bt = Txt::new(TOPTEXT, k.monob, if v.portrait { 18.0 } else { 14.0 }, CYAN).anchor(0.5, 0.5);
         let line = bits.join("   //   ");
         let sz = text_size(ctx, v, &bt, &line);
-        slab(TOP, v.r(Rect::new(r.x + r.w * 0.5 - sz.x * 0.5 - 16.0, y - 10.0, sz.x + 32.0, 28.0)), 6.0 * v.scale, INK.alpha(0.85));
-        text(ctx, v, vec2(r.x + r.w * 0.5, y + 4.0), bt, &line);
+        slab(TOP, v.r(Rect::new(r.x + r.w * 0.5 - sz.x * 0.5 - 16.0, y - 4.0, sz.x + 32.0, 28.0)), 6.0 * v.scale, INK.alpha(0.85));
+        text(ctx, v, vec2(r.x + r.w * 0.5, y + 10.0), bt, &line);
     }
 }
 
@@ -1821,7 +2619,7 @@ fn day_banner(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let vis = v.vis();
     let t = l.t;
     let inn = ease_out_expo(t / 0.35);
-    let out = ease_in_out((t - 1.4) / 0.5);
+    let out = ease_in_out((t - 1.7) / 0.5);
     let c = vis.center() + vec2(out * vis.w * 1.2, 0.0);
     let rot = -0.08;
     let band_h = if v.portrait { 300.0 } else { 260.0 };
@@ -1834,10 +2632,10 @@ fn day_banner(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let size = if v.portrait { 150.0 } else { 170.0 };
     let w = size * 0.62 * label.len() as f32;
     ransom(ctx, v, c + vec2(-w * 0.5, -30.0), &label, size, 3.0 + l.day as f32, t * 1.6, (TOP, TOPTEXT), false);
-    let sub = if l.day == 1 { "SHATTER THE MARKS. THE DAY WILL REPEAT." } else { "THE SAME DAY. AGAIN." };
-    let st = Txt::new(TOPTEXT, k.anton, if v.portrait { 40.0 } else { 34.0 }, PAPER).anchor(0.5, 0.5);
+    let sub = news(l.day).unwrap_or(if l.day == 1 { "YOUR CURSOR STRIKES ON ITS OWN. THE DAY WILL REPEAT." } else { "THE SAME DAY. AGAIN." });
+    let st = Txt::new(TOPTEXT, k.anton, 34.0, if news(l.day).is_some() { INK } else { PAPER }).anchor(0.5, 0.5);
     let sz = (text_size(ctx, v, &st, sub) + vec2(40.0, 10.0)) * inn;
-    quad4(TOP, bp.slab(v, Rect::new(-sz.x * 0.5, size * 0.62 - sz.y * 0.5, sz.x, sz.y), 10.0, -20.0), INK);
+    quad4(TOP, bp.slab(v, Rect::new(-sz.x * 0.5, size * 0.62 - sz.y * 0.5, sz.x, sz.y), 10.0, -20.0), if news(l.day).is_some() { GOLD } else { INK });
     ptext(ctx, v, &bp, vec3(0.0, size * 0.62, -20.0), st.alpha(inn), sub, Vec3::ZERO, 0, INK);
 }
 
@@ -1901,19 +2699,19 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let slide = (1.0 - ease_out_expo(pt / 0.4)) * -900.0;
     ptext(ctx, v, &tp, vec3(slide, 0.0, -10.0), tt, "RESULTS", vec3(ts * 0.012, ts * 0.014, ts * 0.05), 8, INK);
 
-    let bonus = [1.0, 1.0, 1.1, 1.25, 1.5][l.rank as usize];
+    let bonus = rank_bonus(l.rank);
     let rows = [
-        ("MARKS SHATTERED", format!("{} / {}", l.kills, l.spawned), l.kills as f32),
-        ("BEST COMBO", format!("{}", l.best_combo), l.best_combo as f32),
-        ("ONE MORES", format!("{}", l.crits), l.crits as f32),
-        ("GHOST AND BIRD ASSISTS", format!("{}", l.assists), l.assists as f32),
-        ("RANK BONUS", format!("x{bonus:.2}"), 0.0),
+        ("MARKS SHATTERED", format!("{} / {}", l.kills, l.spawned)),
+        ("BEST COMBO", format!("{}", l.best_combo)),
+        ("ONE MORES", format!("{}", l.crits)),
+        ("GHOST AND BIRD ASSISTS", format!("{}", l.assists)),
+        ("RANK BONUS", format!("x{bonus:.2}")),
     ];
     let (rx, mut ry, rw, rh) = if por { (60.0, vis.y + 360.0, 960.0, 80.0) } else { (110.0, 350.0, 820.0, 70.0) };
     let stage = STAGE.with(|s| s.get());
     let rp = Persp::new(vec2(rx, ry), if por { 0.1 } else { 0.2 }, -0.04, 0.0).toward(ptr, vec2(960.0, 540.0), 960.0, 0.06);
     let ry0 = ry;
-    for (i, (label, value, _)) in rows.iter().enumerate() {
+    for (i, (label, value)) in rows.iter().enumerate() {
         let at = 0.35 + i as f32 * 0.16;
         let e = ease_out_expo((pt - at) / 0.3);
         if e <= 0.0 {
@@ -1988,7 +2786,7 @@ fn results(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         let off = (1.0 - be) * 400.0;
         let bs = if por { 44.0 } else { 34.0 };
         let new_skills = affordable();
-        if button(ctx, f, Rect::new(b1.x + off, b1.y, b1.w, b1.h), "SKILL TREE  [T]", bs, true, None, (TOP, TOPTEXT)) || ctx.input.pressed(Key::T) {
+        if button(ctx, f, Rect::new(b1.x + off, b1.y, b1.w, b1.h), "SKILL BOARD  [T]", bs, true, None, (TOP, TOPTEXT)) || ctx.input.pressed(Key::T) {
             ctx.world.res_mut::<Loop>().phase = IDLE;
             go(ctx, LOOP, f.pointer);
             return;
@@ -2021,7 +2819,6 @@ fn allout(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     let vis = v.vis();
     let pt = l.phase_t;
     let c = vis.center();
-    let r = v.visible;
     // Wedges slam in from two corners and leave a band across the middle.
     let inn = ease_out_expo(pt / 0.22);
     let out = ease_in_out((pt - 2.4) / 0.45);
@@ -2036,7 +2833,6 @@ fn allout(ctx: &mut Ctx, f: &Frame, l: &Loop) {
         let edge = [base - dir * w, base + dir * w, base + dir * w + nrm * s * 18.0, base - dir * w + nrm * s * 18.0];
         quad4(TOP, edge.map(|p| v.p(p)), RED);
     }
-    let _ = r;
     // The cut-in: the eyes, inked, sliding through the band.
     let cut_in = ease_out_expo((pt - 0.08) / 0.3);
     let cut_out = ease_in_out((pt - 1.05) / 0.25);
@@ -2067,8 +2863,7 @@ fn allout(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     }
     if pt > 2.05 {
         let e = ease_out_back((pt - 2.05) / 0.3) * (1.0 - out);
-        let at = c + vec2(0.0, 0.0);
-        let p = Persp::new(at, 0.25 + (1.0 - e) * 1.2, -0.1, -0.08);
+        let p = Persp::new(c, 0.25 + (1.0 - e) * 1.2, -0.1, -0.08);
         quad4(TOP, p.slab(v, Rect::new(-550.0 * e + 14.0, -130.0 * e + 14.0, 1100.0 * e, 260.0 * e), 30.0 * e, 30.0), INK);
         quad4(TOP, p.slab(v, Rect::new(-550.0 * e, -130.0 * e, 1100.0 * e, 260.0 * e), 30.0 * e, 0.0), PAPER);
         let t = Txt::new(TOPTEXT, k.abril, 110.0, RED).anchor(0.5, 0.5).scale(e);
@@ -2139,213 +2934,370 @@ fn finale(ctx: &mut Ctx, f: &Frame, l: &Loop) {
     }
 }
 
-// ---------------------------------------------------------------- the skill tree
+// ---------------------------------------------------------------- the skill board
 
+/// Radii of the board's rings, core outward.
+const RING: [f32; 6] = [0.0, 220.0, 390.0, 565.0, 740.0, 910.0];
+
+/// Where a skill sits on the board, in board units about the core.
+fn node_at(i: usize) -> Vec2 {
+    let s = &SKILLS[i];
+    if s.tier == 0 {
+        return Vec2::ZERO;
+    }
+    let base = [0.0, PI, -FRAC_PI_2, 0.0, FRAC_PI_2][s.branch as usize];
+    // The board is seen tilted, which squashes the sides: spread the side branches further.
+    let side = if s.branch % 2 == 1 { 1.3 } else { 1.0 };
+    let spread = [0.0, 0.0, 0.44, 0.27, 0.21, 0.0][s.tier as usize] * side;
+    let a = base + s.slot * spread;
+    vec2(a.cos(), a.sin()) * RING[s.tier as usize]
+}
+
+fn node_size(i: usize) -> f32 {
+    match SKILLS[i].tier {
+        0 => 74.0,
+        5 => 50.0,
+        4 => 38.0,
+        _ => 34.0,
+    }
+}
+
+/// The skill board: forty-eight skills on a clock-face disc seen at an angle, gems floating
+/// over it. Drag turns and tilts it; the wheel zooms.
 pub fn tree(ctx: &mut Ctx, f: &Frame) {
     let v = &f.view;
     let k = kit();
     let vis = v.vis();
     let e = f.e;
-    let scroll = if v.portrait { ctx.world.res::<Site>().scroll } else { 0.0 };
     header(ctx, f, "THE LOOP", "INK SPENT HERE OUTLIVES THE DAY");
     let sv = save();
-    let ui = TREE.with(|t| t.borrow().clone());
+    let mut ui = TREE.with(|t| t.borrow().clone());
     let por = v.portrait;
-    let ns = if por { 1.2 } else { 1.0 };
-    let at = |i: usize| -> Vec2 {
-        let (x, y) = SKILLS[i].at;
-        if por { vec2(540.0 + (y - 610.0) * 0.98, vis.y + 1130.0 + (x - 960.0) * 0.98 - scroll) } else { vec2(x, y) }
+    let touch = web_touch();
+    if ui.tilt == 0.0 {
+        ui.tilt = if por { 0.86 } else { 0.92 };
+    }
+    let wheel = ctx.input.scroll;
+    if wheel != 0.0 {
+        ui.zoom = (ui.zoom * (1.0 + wheel.clamp(-3.0, 3.0) * 0.1)).clamp(0.6, 1.9);
+    }
+    let enter = ease_out_expo((e - 0.05) / 1.0);
+    let zoom = if por { 0.92 } else { 0.7 } * ui.zoom * (0.55 + 0.45 * enter);
+    let center = if por { vec2(540.0, vis.y + vis.h * 0.5) } else { vec2(940.0, 560.0) };
+    let ptr = {
+        let s = ctx.world.res::<Site>();
+        vec2(s.pointer_x, s.pointer_y)
     };
-    let node_r = |i: usize| -> f32 {
-        (if i == K_CORE {
-            96.0
-        } else if GATES.contains(&i) {
-            60.0
-        } else {
-            50.0
-        }) * ns
-    };
-    let gates_done = GATES.iter().all(|g| sv.levels[*g] > 0);
-    let core = at(K_CORE);
-    let enter = |i: usize| ease_out_back((e - 0.15 - at(i).distance(core) / 2400.0) / 0.4);
-
-    // The clock face behind it all.
-    let ce = ease_out_expo((e - 0.05) / 0.6);
-    for (j, rr) in [330.0f32, 250.0, 420.0].iter().enumerate() {
-        ring(SHAPE, v.p(core), rr * ns * ce * v.scale, 2.0 * v.scale, PAPER.alpha(0.12), 96);
-        let a = f.t * 0.04 * (j as f32 + 1.0) * if j % 2 == 0 { 1.0 } else { -1.0 };
-        for i in 0..60 {
-            if i % (j + 1) != 0 {
-                continue;
-            }
-            let b = a + i as f32 / 60.0 * TAU;
-            let d = vec2(b.cos(), b.sin());
-            let len = if i % 5 == 0 { 18.0 } else { 8.0 };
-            line(SHAPE, v.p(core + d * rr * ns * ce), v.p(core + d * (rr * ns * ce - len)), 2.0 * v.scale, PAPER.alpha(0.18));
+    if let Some(aim) = ui.aim {
+        ui.spin = approach(ui.spin, aim, 6.0, f.dt);
+        if (ui.spin - aim).abs() < 0.002 {
+            ui.aim = None;
         }
     }
+    let spin = ui.spin + (1.0 - enter) * 2.6 + (f.t * 0.15).sin() * 0.03;
+    let mut bp = Persp::new(center, -(ptr.x - 960.0) / 960.0 * 0.06, -(ui.tilt + (1.0 - enter) * 0.4) + (ptr.y - 540.0) / 540.0 * 0.04, 0.0);
+    bp.focal = 2600.0;
+    bp.spin = spin;
+    let at3 = |q: Vec2, h: f32| vec3(q.x * zoom, q.y * zoom, -h * zoom);
+    let proj = |q: Vec2, h: f32| bp.project3(at3(q, h));
+    let scale_at = |q: Vec2, h: f32| bp.scale_at(at3(q, h)) * zoom;
+    let gates_done = GATES.iter().all(|g| sv.levels[*g] > 0);
 
-    // Hover and taps.
+    // Where each gem floats this frame.
+    let lift = |i: usize| if i == K_CORE { 120.0 } else { 70.0 + (f.t * 1.3 + i as f32).sin() * 6.0 };
+    let gem: Vec<(Vec2, f32)> = (0..N).map(|i| (proj(node_at(i), lift(i)), node_size(i) * scale_at(node_at(i), lift(i)))).collect();
+
+    // Hover, presses and drags.
     let mut hovered = -1;
-    for i in 0..N {
-        if f.present && at(i).distance(f.pointer) < node_r(i) * 1.1 {
+    let mut best = f32::MAX;
+    for (i, (p, r)) in gem.iter().enumerate() {
+        let d = p.distance(f.pointer);
+        if f.present && d < r * 1.25 && d < best {
+            best = d;
             hovered = i as i32;
         }
     }
-    let touch = web_touch();
-    let mut sel = if touch { ui.sel } else { hovered };
-    if hovered >= 0 && f.pressed {
-        let h = hovered as usize;
-        if touch && ui.sel != hovered {
-            sel = hovered;
-            sfx("tick");
-        } else {
-            buy(ctx, h, at(h), f.t);
-        }
-    } else if touch && f.pressed && hovered < 0 && !tooltip_rect(v).contains(f.pointer) {
-        sel = -1;
+    let over_ui = tooltip_rect(v).contains(f.pointer) && ui.sel >= 0 && por;
+    if f.pressed && !over_ui {
+        ui.press = Some((f.pointer, hovered, ui.spin, ui.tilt));
+        ui.dragged = false;
+        ui.aim = None;
     }
-    TREE.with(|t| t.borrow_mut().sel = sel);
+    if f.down
+        && let Some((p0, _, s0, t0)) = ui.press
+    {
+        let d = f.pointer - p0;
+        if d.length() > 14.0 {
+            ui.dragged = true;
+        }
+        if ui.dragged {
+            ui.spin = s0 - d.x * 0.0042;
+            ui.tilt = (t0 - d.y * 0.0018).clamp(0.4, 1.2);
+        }
+    }
+    let mut sel = if touch { ui.sel } else { hovered };
+    if f.released || (!f.down && ui.press.is_some()) {
+        if let Some((_, node, _, _)) = ui.press
+            && !ui.dragged
+        {
+            if node >= 0 && (touch || node == hovered) {
+                let h = node as usize;
+                if touch && ui.sel != node {
+                    sel = node;
+                    sfx("tick");
+                    // Bring the chosen skill round to the front of the board.
+                    let a = node_at(h).to_angle();
+                    if h != K_CORE {
+                        let mut aim = FRAC_PI_2 - a;
+                        while aim - ui.spin > PI {
+                            aim -= TAU;
+                        }
+                        while aim - ui.spin < -PI {
+                            aim += TAU;
+                        }
+                        ui.aim = Some(aim);
+                    }
+                } else {
+                    TREE.with(|t| *t.borrow_mut() = ui.clone());
+                    buy(ctx, h, gem[h].0, f.t);
+                    ui = TREE.with(|t| t.borrow().clone());
+                }
+            } else if node < 0 && touch {
+                sel = -1;
+            }
+        }
+        ui.press = None;
+    }
+    ui.sel = sel;
     if hovered >= 0 {
         clickable();
     }
-    let ui = TREE.with(|t| t.borrow().clone());
+    TREE.with(|t| *t.borrow_mut() = ui.clone());
     let sv = save();
 
-    // Lines between skills.
+    // The disc: faint branch wedges, rings with turning ticks, and the hours at the rim.
+    for b in 1..=4u8 {
+        let base = [0.0, PI, -FRAC_PI_2, 0.0, FRAC_PI_2][b as usize];
+        let half = if b % 2 == 1 { 0.62 } else { 0.5 };
+        let col = branch_color(b);
+        let n = 14;
+        for j in 0..n {
+            let a0 = base - half + j as f32 / n as f32 * half * 2.0;
+            let a1 = base - half + (j + 1) as f32 / n as f32 * half * 2.0;
+            let q = [
+                vec2(a0.cos(), a0.sin()) * 150.0,
+                vec2(a0.cos(), a0.sin()) * 990.0,
+                vec2(a1.cos(), a1.sin()) * 990.0,
+                vec2(a1.cos(), a1.sin()) * 150.0,
+            ];
+            quad4(SHAPE, q.map(|p| v.p(proj(p, 0.0))), col.alpha(0.07 * enter));
+        }
+        // The branch's name, set along the rim.
+        let name = branch_name(b);
+        let fs = 66.0;
+        let rr = 1040.0;
+        let bt = Txt::new(TEXT, k.abril, fs, col.alpha(0.75 * enter)).scale(zoom);
+        let widths: Vec<f32> = name.chars().map(|c| text_size(ctx, v, &bt, &c.to_string()).x + 6.0).collect();
+        let total: f32 = widths.iter().sum();
+        let screen_a = (base + spin).rem_euclid(TAU);
+        let flip = screen_a > 0.05 && screen_a < PI - 0.05;
+        let mut x = -total * 0.5;
+        for (c, w) in name.chars().zip(widths) {
+            let s = (x + w * 0.5) / rr * if flip { -1.0 } else { 1.0 };
+            let a = base + s;
+            let q = vec2(a.cos(), a.sin()) * rr;
+            let turn = a + if flip { -FRAC_PI_2 } else { FRAC_PI_2 };
+            pglyph_turned(ctx, v, &bp, at3(q, 0.0), &bt, &c.to_string(), turn);
+            x += w;
+        }
+    }
+    for (j, rr) in RING.iter().enumerate().skip(1).chain([(6, &990.0)]) {
+        let n = 96;
+        let alpha = if j == 6 { 0.35 } else { 0.13 };
+        let pts: Vec<Vec2> = (0..=n).map(|i| {
+            let a = i as f32 / n as f32 * TAU;
+            v.p(proj(vec2(a.cos(), a.sin()) * *rr, 0.0))
+        }).collect();
+        for w in pts.windows(2) {
+            line(SHAPE, w[0], w[1], if j == 6 { 4.0 } else { 2.0 } * v.scale * enter, PAPER.alpha(alpha));
+        }
+    }
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU - f.t * 0.02;
+        let d = vec2(a.cos(), a.sin());
+        let len = if i % 5 == 0 { 36.0 } else { 14.0 };
+        line(SHAPE, v.p(proj(d * 990.0, 0.0)), v.p(proj(d * (990.0 - len), 0.0)), 2.0 * v.scale, PAPER.alpha(0.3 * enter));
+    }
+    let numerals = ["XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+    let nt = Txt::new(TEXT, k.dm, 30.0, PAPER.alpha(0.3 * enter)).anchor(0.5, 0.5).scale(zoom);
+    for (i, n) in numerals.iter().enumerate() {
+        let a = i as f32 / 12.0 * TAU - FRAC_PI_2;
+        ptext(ctx, v, &Persp { spin: spin + a + FRAC_PI_2, ..bp }, at3(vec2(0.0, -935.0), 0.0), nt, n, Vec3::ZERO, 0, INK);
+    }
+
+    // Paths between skills, on the disc.
     for i in 1..N {
         let s = &SKILLS[i];
-        let (a, b) = (at(s.parent), at(i));
-        let en = enter(i);
+        let (a, b) = (node_at(s.parent), node_at(i));
+        let en = ease_out_cubic((e - 0.2 - b.length() / 2400.0) / 0.5);
         if en <= 0.0 {
             continue;
         }
-        let b = a.lerp(b, en.min(1.0));
+        let b = a.lerp(b, en);
         let col = branch_color(s.branch);
         let owned = sv.levels[i] > 0;
         let avail = sv.levels[s.parent] > 0;
+        let w = scale_at(a, 0.0);
         if owned {
             let tb = ui.bought.iter().rev().find(|(n, _)| *n == i).map(|(_, t)| *t).unwrap_or(-10.0);
             let grow = ease_out_cubic((f.t - tb) / 0.35);
             let tip = a.lerp(b, grow);
-            line(SHAPE, v.p(a), v.p(tip), 8.0 * v.scale, col);
+            line(SHAPE, v.p(proj(a, 0.0)), v.p(proj(tip, 0.0)), 10.0 * w * v.scale, col);
             let len = a.distance(tip);
             let d = (b - a).normalize_or_zero();
-            let mut s = (f.t * 140.0) % 46.0;
+            let mut s = (f.t * 160.0) % 50.0;
             while s < len {
-                line(SHAPE, v.p(a + d * s), v.p(a + d * (s + 14.0).min(len)), 3.0 * v.scale, PAPER.alpha(0.85));
-                s += 46.0;
+                line(SHAPE, v.p(proj(a + d * s, 0.0)), v.p(proj(a + d * (s + 16.0).min(len), 0.0)), 4.0 * w * v.scale, PAPER.alpha(0.85));
+                s += 50.0;
             }
         } else if avail {
             let len = a.distance(b);
             let d = (b - a).normalize_or_zero();
             let mut s = 0.0;
             while s < len {
-                line(SHAPE, v.p(a + d * s), v.p(a + d * (s + 16.0).min(len)), 3.0 * v.scale, PAPER.alpha(0.55));
-                s += 28.0;
+                line(SHAPE, v.p(proj(a + d * s, 0.0)), v.p(proj(a + d * (s + 18.0).min(len), 0.0)), 4.0 * w * v.scale, PAPER.alpha(0.6));
+                s += 32.0;
             }
         } else {
-            line(SHAPE, v.p(a), v.p(b), 2.0 * v.scale, PAPER.alpha(0.14));
+            line(SHAPE, v.p(proj(a, 0.0)), v.p(proj(b, 0.0)), 2.5 * w * v.scale, PAPER.alpha(0.16));
         }
     }
-    // The three keystones each hold a thread to the core.
+    // The four rim skills each hold a thread to the core, arcing high over the disc.
     for g in GATES {
-        let a = at(g);
+        let a = node_at(g);
         let owned = sv.levels[g] > 0;
-        let mid = (a + core) * 0.5 + (a - core).perp().normalize_or_zero() * 90.0;
-        let mut prev = a;
-        for j in 1..=16 {
-            let q = j as f32 / 16.0;
-            let p = a.lerp(mid, q).lerp(mid.lerp(core, q), q);
+        let mut prev = proj(a, lift(g));
+        for j in 1..=24 {
+            let q = j as f32 / 24.0;
+            let h = lift(g) + (q * PI).sin() * 420.0 + (lift(K_CORE) - lift(g)) * q;
+            let p = proj(a.lerp(Vec2::ZERO, q), h);
             if j % 2 == 0 || owned {
-                let pulse = if owned { 0.55 + 0.45 * ((f.t * 5.0 - j as f32 * 0.5).sin() * 0.5 + 0.5) } else { 0.15 };
-                line(SHAPE, v.p(prev), v.p(p), if owned { 4.0 } else { 2.0 } * v.scale, GOLD.alpha(pulse * enter(g).clamp(0.0, 1.0)));
+                let pulse = if owned { 0.55 + 0.45 * ((f.t * 5.0 - j as f32 * 0.5).sin() * 0.5 + 0.5) } else { 0.2 };
+                line(SHAPE, v.p(prev), v.p(p), if owned { 4.0 } else { 2.0 } * v.scale, GOLD.alpha(pulse * enter));
             }
             prev = p;
         }
     }
 
-    // The nodes.
-    for i in 0..N {
-        let p = at(i);
-        let en = enter(i);
+    // The core: the emblem, its name orbiting on the disc.
+    {
+        let cp = proj(Vec2::ZERO, lift(K_CORE));
+        let mut ring_p = bp;
+        ring_p.at = cp;
+        ring_p.spin = -f.t * 0.5;
+        let floor = gem[K_CORE].1;
+        let label = if sv.broken { "BROKEN" } else if gates_done { "BREAK IT" } else { "" };
+        let hot = if hovered == K_CORE as i32 { 1.0 } else { 0.0 };
+        if gates_done && !sv.broken {
+            burst(SHAPE, v.p(cp), floor * 1.2 * v.scale, floor * 2.0 * v.scale, 12, 4.0, f.t, GOLD.alpha(0.6));
+        }
+        // Its shadow on the disc.
+        let sh: Vec<Vec2> = (0..20).map(|i| {
+            let a = i as f32 / 20.0 * TAU;
+            v.p(proj(vec2(a.cos(), a.sin()) * 80.0, 0.0))
+        }).collect();
+        poly(SHAPE, &sh, INK.alpha(0.5));
+        let ring_scaled = Persp { at: cp, ..ring_p };
+        emblem_board(ctx, v, &ring_scaled, floor, f.t, hot, zoom);
+        if !label.is_empty() {
+            let lt = Txt::new(TEXT, k.abril, 44.0 * zoom, if sv.broken { GOLD } else { PAPER }).anchor(0.5, 0.5).rot(-0.06);
+            text(ctx, v, cp + vec2(0.0, floor * 1.9), lt, label);
+        }
+    }
+
+    // The gems, far ones first.
+    let mut order: Vec<usize> = (1..N).collect();
+    order.sort_by(|a, b| bp.depth(at3(node_at(*b), 0.0)).total_cmp(&bp.depth(at3(node_at(*a), 0.0))));
+    let core_screen = proj(Vec2::ZERO, 0.0);
+    for i in order {
+        let s = &SKILLS[i];
+        let q = node_at(i);
+        let en = ease_out_back((e - 0.25 - q.length() / 2400.0) / 0.4);
         if en <= 0.0 {
             continue;
         }
-        let s = &SKILLS[i];
         let lv = sv.levels[i] as usize;
         let max = s.costs.len();
-        let avail = i == K_CORE || sv.levels[s.parent] > 0;
-        let cost = if i == K_CORE { BREAK_COST } else if lv < max { s.costs[lv] } else { 0.0 };
-        let can = if i == K_CORE { gates_done && !sv.broken && sv.bank >= BREAK_COST } else { avail && lv < max && sv.bank >= cost };
-        let hot = hovered == i as i32;
+        let avail = sv.levels[s.parent] > 0;
+        let cost = if lv < max { s.costs[lv] } else { 0.0 };
+        let can = avail && lv < max && sv.bank >= cost;
+        let hot = hovered == i as i32 || sel == i as i32;
         let tb = ui.bought.iter().rev().find(|(n, _)| *n == i).map(|(_, t)| *t).unwrap_or(-10.0);
         let bump = (1.0 - ((f.t - tb) / 0.5).clamp(0.0, 1.0)) * ((f.t - tb) * 30.0).sin().abs();
         let shake = if ui.denied.0 == i as i32 { ((f.t - ui.denied.1) * 60.0).sin() * 10.0 * (1.0 - (f.t - ui.denied.1) / 0.4).max(0.0) } else { 0.0 };
-        let p = p + vec2(shake, 0.0);
-        let r = node_r(i) * en * (1.0 + if hot { 0.12 } else { 0.0 } + bump * 0.25);
+        let h = lift(i) + if hot { 30.0 } else { 0.0 } + bump * 40.0;
+        let floor = proj(q, 0.0);
+        let p = proj(q, h) + vec2(shake, 0.0);
+        let sc = scale_at(q, h);
+        let r = node_size(i) * sc * en * (1.0 + if hot { 0.12 } else { 0.0 } + bump * 0.2);
         let col = branch_color(s.branch);
+        // Its shadow and stalk.
+        let sh: Vec<Vec2> = (0..14).map(|j| {
+            let a = j as f32 / 14.0 * TAU;
+            v.p(proj(q + vec2(a.cos(), a.sin()) * node_size(i) * 0.9, 0.0))
+        }).collect();
+        poly(SHAPE, &sh, INK.alpha(0.45 * en));
         if can {
-            let pr = r * (1.35 + 0.08 * (f.t * 5.0).sin());
-            burst(SHAPE, v.p(p), pr * 0.8 * v.scale, pr * v.scale, 10, i as f32, f.t * 0.8, GOLD.alpha(0.9));
-        }
-        if hot {
-            burst(SHAPE, v.p(p), r * 0.95 * v.scale, r * 1.45 * v.scale, 7, i as f32 + 3.0, -f.t * 1.2, col);
-        }
-        if i == K_CORE {
-            let cp = v.p(p);
-            disc(SHAPE, cp + vec2(10.0, 12.0) * v.scale, r * v.scale, INK.alpha(0.6), 48);
-            disc(SHAPE, cp, r * v.scale, if sv.broken { GOLD } else { INK }, 48);
-            ring(SHAPE, cp, r * 0.92 * v.scale, 6.0 * v.scale, if gates_done { GOLD } else { PAPER }, 48);
-            for j in 0..12 {
-                let a = j as f32 / 12.0 * TAU;
-                let d = vec2(a.cos(), a.sin());
-                line(SHAPE, cp + d * r * 0.7 * v.scale, cp + d * r * 0.82 * v.scale, 4.0 * v.scale, PAPER);
-            }
-            let speed = if gates_done { 6.0 } else { 1.0 };
-            let h1 = -f.t * speed;
-            let h2 = -f.t * speed * 0.1;
-            line(SHAPE, cp, cp + vec2(h1.cos(), h1.sin()) * r * 0.62 * v.scale, 5.0 * v.scale, RED);
-            line(SHAPE, cp, cp + vec2(h2.cos(), h2.sin()) * r * 0.42 * v.scale, 8.0 * v.scale, PAPER);
-            disc(SHAPE, cp, 10.0 * v.scale, RED, 12);
-            if gates_done && !sv.broken {
-                for j in 0..5 {
-                    let a = j as f32 * 1.3 + 0.4;
-                    let d = vec2(a.cos(), a.sin());
-                    line(SHAPE, cp + d * r * 0.3 * v.scale, cp + rotate(d, 0.3) * r * 1.0 * v.scale, 3.0 * v.scale, GOLD);
+            let pr: Vec<Vec2> = (0..=24).map(|j| {
+                let a = j as f32 / 24.0 * TAU + f.t;
+                v.p(proj(q + vec2(a.cos(), a.sin()) * node_size(i) * (1.5 + 0.1 * (f.t * 5.0).sin()), 0.0))
+            }).collect();
+            for (j, w) in pr.windows(2).enumerate() {
+                if j % 2 == 0 {
+                    line(SHAPE, w[0], w[1], 5.0 * sc * v.scale, GOLD);
                 }
             }
-            let label = if sv.broken { "BROKEN" } else if gates_done { "BREAK IT" } else { "THE LOOP" };
-            // On a phone the tree turns on its side and a node sits where the label would go.
-            if !por {
-                let lt = Txt::new(TEXT, k.abril, 38.0, if sv.broken { GOLD } else { PAPER }).anchor(0.5, 0.5).rot(-0.06);
-                text(ctx, v, p + vec2(0.0, r + 34.0), lt, label);
-            }
-            continue;
         }
-        let pts = [p + vec2(0.0, -r), p + vec2(r, 0.0), p + vec2(0.0, r), p + vec2(-r, 0.0)].map(|q| v.p(p + rotate(q - p, -0.12)));
-        let shadow = pts.map(|q| q + vec2(8.0, 9.0) * v.scale);
-        poly(SHAPE, &shadow, INK.alpha(0.6));
-        let (fill, fg, edge) = if lv > 0 {
-            (col, INK, PAPER)
+        line(SHAPE, v.p(floor), v.p(p), 3.0 * sc * v.scale, col.alpha(if lv > 0 { 0.8 } else { 0.25 }));
+        if hot {
+            burst(SHAPE, v.p(p), r * 1.0 * v.scale, r * 1.6 * v.scale, 7, i as f32 + 3.0, -f.t * 1.2, col);
+        }
+        let (fill, fg) = if lv > 0 {
+            (col, INK)
         } else if avail {
-            (INK, PAPER, PAPER.alpha(0.85))
+            (Color::hex(0x8d93a1), INK)
         } else {
-            (INK.alpha(0.8), PAPER.alpha(0.3), PAPER.alpha(0.2))
+            (Color::hex(0x2e323b), PAPER.alpha(0.45))
         };
-        poly(SHAPE, &pts, fill);
-        outline(SHAPE, &pts, 3.0 * v.scale, edge);
-        let gt = Txt::new(TEXT, k.abril, r * 0.72, fg).anchor(0.5, 0.5).rot(-0.12);
-        text(ctx, v, p, gt, s.code);
-        let lt = Txt::new(TEXT, k.anton, if por { 30.0 } else { 23.0 }, if avail { PAPER } else { PAPER.alpha(0.35) }).anchor(0.5, 0.5);
-        text(ctx, v, p + vec2(0.0, r + 22.0), lt, s.name);
-        for j in 0..max {
-            let q = p + vec2((j as f32 - (max as f32 - 1.0) * 0.5) * 20.0 * ns, r + 48.0 * ns);
-            let filled = j < lv;
-            let sz = 7.0 * ns * v.scale;
-            let c = v.p(q);
-            quad4(SHAPE, [c + vec2(0.0, -sz), c + vec2(sz, 0.0), c + vec2(0.0, sz), c + vec2(-sz, 0.0)], if filled { col } else { PAPER.alpha(0.25) });
+        let shape = match s.tier {
+            5 => SPIKY,
+            4 => ICO,
+            3 => CRYSTAL,
+            _ => OCTA,
+        };
+        let spinr = f.t * if hot { 2.4 } else { 0.6 } + i as f32;
+        let rot = Mat3::from_rotation_y(spinr) * Mat3::from_rotation_x(0.35);
+        Solid::new(p, r, rot).draw(SHAPE, v, shape, fill, 1.0, 3.5 * sc.max(0.6), if bump > 0.5 { 1.0 } else { 0.0 });
+        let ct = Txt::new(TEXT, k.abril, r * 0.75, fg).anchor(0.5, 0.5).rot(-0.08);
+        if lv > 0 || avail {
+            text(ctx, v, p + vec2(2.0, 3.0), ct.color(if lv > 0 { PAPER } else { INK }).alpha(0.5), s.code);
         }
+        text(ctx, v, p, ct, s.code);
+        // Levels as pips over the gem.
+        for j in 0..max {
+            let c = v.p(p + vec2((j as f32 - (max as f32 - 1.0) * 0.5) * 18.0 * sc, -r - 16.0 * sc));
+            let z = 7.0 * sc * v.scale;
+            quad4(SHAPE, [c + vec2(0.0, -z - 2.0), c + vec2(z + 2.0, 0.0), c + vec2(0.0, z + 2.0), c + vec2(-z - 2.0, 0.0)], INK);
+            quad4(SHAPE, [c + vec2(0.0, -z), c + vec2(z, 0.0), c + vec2(0.0, z), c + vec2(-z, 0.0)], if j < lv { col } else { PAPER.alpha(0.25) });
+        }
+        // The name, set outward from the core so it never sits on a path.
+        let out = (floor - core_screen).normalize_or_zero();
+        let ls = (if por { 34.0 } else { 24.0 }) * sc / zoom * zoom.max(0.75);
+        let lt = Txt::new(TEXT, k.anton, ls, if lv > 0 { PAPER } else if avail { PAPER.alpha(0.85) } else { PAPER.alpha(0.35) })
+            .anchor(0.5 - 0.5 * out.x, 0.5 - 0.5 * out.y);
+        let lp = p + out * (r + 14.0 * sc) + vec2(0.0, r * 0.35);
+        text(ctx, v, lp + vec2(2.0, 2.0), lt.color(INK), s.name);
+        text(ctx, v, lp, lt, s.name);
     }
 
     // The bank.
@@ -2353,20 +3305,24 @@ pub fn tree(ctx: &mut Ctx, f: &Frame) {
     let shown = if (shown - sv.bank).abs() < 1.0 { sv.bank } else { shown };
     TREE.with(|t| t.borrow_mut().shown = shown);
     let be = ease_out_expo((e - 0.2) / 0.5);
-    let br = if por { Rect::new(480.0 + (1.0 - be) * 600.0, vis.y + 300.0, 560.0, 110.0) } else { Rect::new(1330.0 + (1.0 - be) * 600.0, 110.0, 540.0, 100.0) };
+    let br = if por { Rect::new(480.0 + (1.0 - be) * 600.0, vis.y + 400.0, 560.0, 110.0) } else { Rect::new(1330.0 + (1.0 - be) * 600.0, 110.0, 540.0, 100.0) };
     slab(SHAPE, v.r(Rect::new(br.x + 10.0, br.y + 9.0, br.w, br.h)), 16.0 * v.scale, GOLD);
     slab(SHAPE, v.r(br), 16.0 * v.scale, INK);
     text(ctx, v, vec2(br.x + 34.0, br.y + 30.0), Txt::new(TEXT, k.anton, 24.0, PAPER.alpha(0.7)).anchor(0.0, 0.5), "INK IN THE BANK");
     text(ctx, v, vec2(br.x + br.w - 30.0, br.y + br.h * 0.58), Txt::new(TEXT, k.abril, 66.0, GOLD).anchor(1.0, 0.5).rot(-0.03), &fmt(shown));
+    let learned: u32 = sv.levels.iter().skip(1).map(|l| *l as u32).sum();
+    let total: usize = SKILLS.iter().map(|s| s.costs.len()).sum();
     let meta = if sv.days == 0 {
-        "NO DAYS LIVED YET".to_string()
+        format!("NO DAYS LIVED YET  //  {learned} / {total} LEVELS")
     } else {
-        format!("{} DAYS LIVED  //  BEST RANK {}", sv.days, rank_name(sv.best))
+        format!("{} DAYS  //  BEST RANK {}  //  {learned} / {total} LEVELS", sv.days, rank_name(sv.best))
     };
     text(ctx, v, vec2(br.x + 30.0, br.y + br.h + 26.0), Txt::new(TEXT, k.monob, if por { 20.0 } else { 15.0 }, CYAN), &meta);
+    let hint = if touch { "DRAG TO TURN  //  TAP A SKILL, THEN LEARN" } else { "DRAG TO TURN AND TILT  //  WHEEL TO ZOOM  //  CLICK TO LEARN" };
+    text(ctx, v, vec2(if por { 60.0 } else { 64.0 }, if por { vis.y + 450.0 } else { 300.0 }), Txt::new(TEXT, k.monob, if por { 19.0 } else { 14.0 }, PAPER.alpha(0.45)), hint);
 
     // The next day.
-    let nr = if por { Rect::new(60.0, vis.y + 1890.0 - scroll, 960.0, 120.0) } else { Rect::new(1460.0, 968.0, 410.0, 84.0) };
+    let nr = if por { Rect::new(60.0, vis.y + vis.h - 200.0, 960.0, 110.0) } else { Rect::new(1460.0, 968.0, 410.0, 84.0) };
     let label = format!("BEGIN DAY {}  [L]", sv.days + 1);
     if button(ctx, f, nr, &label, if por { 46.0 } else { 32.0 }, true, None, (SHAPE, TEXT)) {
         begin(ctx);
@@ -2375,7 +3331,7 @@ pub fn tree(ctx: &mut Ctx, f: &Frame) {
 
     // Forgetting everything takes a long press.
     if sv.days > 0 || sv.levels.iter().skip(1).any(|l| *l > 0) {
-        let rr = if por { Rect::new(60.0, nr.y + 170.0, 700.0, 50.0) } else { Rect::new(64.0, 1018.0, 470.0, 40.0) };
+        let rr = if por { Rect::new(60.0, vis.y + vis.h - 70.0, 700.0, 50.0) } else { Rect::new(64.0, 1018.0, 470.0, 40.0) };
         let hot = f.present && rr.contains(f.pointer);
         let mut hold = ui.hold;
         if hot && f.down {
@@ -2402,23 +3358,26 @@ pub fn tree(ctx: &mut Ctx, f: &Frame) {
         text(ctx, v, vec2(rr.x + 14.0, rr.y + rr.h * 0.5), ft, "HOLD TO FORGET EVERY DAY AND EVERY SKILL");
     }
 
-    // What the selected skill does.
+    // What the chosen skill does.
     if sel >= 0 {
-        tooltip(ctx, f, sel as usize, at(sel as usize), node_r(sel as usize), &sv);
-    }
-
-    if por {
-        scroll_page(ctx, f, nr.y + 300.0 + scroll - vis.y - vis.h);
+        tooltip(ctx, f, sel as usize, gem[sel as usize].0, gem[sel as usize].1, &sv);
     }
     let mut s = ctx.world.res_mut::<Site>();
-    s.bloom_x = approach(s.bloom_x, core.x, 4.0, f.dt);
-    s.bloom_y = approach(s.bloom_y, core.y, 4.0, f.dt);
+    let cs = proj(Vec2::ZERO, lift(K_CORE));
+    s.bloom_x = approach(s.bloom_x, cs.x, 4.0, f.dt);
+    s.bloom_y = approach(s.bloom_y, cs.y, 4.0, f.dt);
     s.bloom_r = approach(s.bloom_r, if gates_done { 340.0 } else { 220.0 }, 4.0, f.dt);
+}
+
+/// The emblem as the board's core: its ring lies on the disc.
+fn emblem_board(ctx: &mut Ctx, v: &View, plane: &Persp, size: f32, t: f32, hot: f32, zoom: f32) {
+    let _ = zoom;
+    emblem(ctx, v, plane, size, t, hot, [SHAPE, BG, SHAPE, TEXT], 1.0);
 }
 
 fn tooltip_rect(v: &View) -> Rect {
     let vis = v.vis();
-    Rect::new(40.0, vis.y + vis.h - 400.0, 1000.0, 360.0)
+    Rect::new(40.0, vis.y + vis.h - 640.0, 1000.0, 400.0)
 }
 
 fn tooltip(ctx: &mut Ctx, f: &Frame, i: usize, p: Vec2, r: f32, sv: &Save) {
@@ -2426,12 +3385,12 @@ fn tooltip(ctx: &mut Ctx, f: &Frame, i: usize, p: Vec2, r: f32, sv: &Save) {
     let k = kit();
     let s = &SKILLS[i];
     let por = v.portrait;
-    let w = if por { 1000.0 } else { 470.0 };
+    let w = if por { 1000.0 } else { 480.0 };
     let pr = if por {
         tooltip_rect(v)
     } else {
-        let x = if p.x > 1250.0 { p.x - r - 40.0 - w } else { p.x + r + 40.0 };
-        Rect::new(x, (p.y - 110.0).clamp(240.0, 760.0), w, 250.0)
+        let x = if p.x > 1100.0 { p.x - r - 50.0 - w } else { p.x + r + 50.0 };
+        Rect::new(x.clamp(40.0, 1880.0 - w), (p.y - 120.0).clamp(240.0, 700.0), w, 270.0)
     };
     let col = branch_color(s.branch);
     slab(OVER, v.r(Rect::new(pr.x + 12.0, pr.y + 12.0, pr.w, pr.h)), 18.0 * v.scale, col);
@@ -2443,7 +3402,8 @@ fn tooltip(ctx: &mut Ctx, f: &Frame, i: usize, p: Vec2, r: f32, sv: &Save) {
     text(ctx, v, vec2(pr.x + 34.0, pr.y + 18.0), nt, s.name);
     if i != K_CORE {
         let lt = Txt::new(OVERTEXT, k.monob, if por { 22.0 } else { 16.0 }, col).anchor(1.0, 0.0);
-        text(ctx, v, vec2(pr.x + pr.w - 30.0, pr.y + 30.0), lt, &format!("LV {lv} / {max}"));
+        text(ctx, v, vec2(pr.x + pr.w - 30.0, pr.y + 22.0), lt, branch_name(s.branch));
+        text(ctx, v, vec2(pr.x + pr.w - 30.0, pr.y + if por { 52.0 } else { 44.0 }), lt.color(PAPER.alpha(0.7)), &format!("LV {lv} / {max}"));
     }
     let dt = Txt::new(OVERTEXT, k.body, if por { 32.0 } else { 22.0 }, PAPER.alpha(0.9));
     let dh = paragraph(ctx, v, vec2(pr.x + 34.0, pr.y + if por { 90.0 } else { 72.0 }), pr.w - 68.0, dt, s.desc, 1.25);
@@ -2452,7 +3412,7 @@ fn tooltip(ctx: &mut Ctx, f: &Frame, i: usize, p: Vec2, r: f32, sv: &Save) {
         if sv.broken {
             ("BROKEN. THE DAYS GO ON FOR FUN.".to_string(), true)
         } else if !gates_done {
-            ("LOCKED: LEARN ALL-OUT, PARADOX AND GOLD RUSH".to_string(), false)
+            ("LOCKED: LEARN THE FOUR SKILLS ON THE RIM".to_string(), false)
         } else {
             (format!("BREAK IT FOR {} INK", fmt(BREAK_COST)), sv.bank >= BREAK_COST)
         }
@@ -2487,7 +3447,7 @@ fn buy(ctx: &mut Ctx, i: usize, at: Vec2, now: f32) {
             return;
         }
         if !gates_done {
-            deny("MASTER THE THREE PATHS");
+            deny("LEARN THE FOUR ON THE RIM");
             return;
         }
         if sv.bank < BREAK_COST {

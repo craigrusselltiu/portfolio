@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.4.0 - 2026-12-11
+
+### Added
+
+- The Loop's marks are cel-shaded 3D solids with ink outlines, drop shadows, coloured halos and eyes that follow the cursor.
+- New marks, arriving day by day: darts, splitters that burst into three, bombs that blow up their neighbours, phantoms that phase out, the Warden (a boss with a health bar), treasure chests and shimmering jackpots.
+- Rewind works during a day, on a few seconds of tape per day shown under the day's panel. Hold R or hold the tape.
+- A skill board of forty-eight skills in four branches, drawn as a 3D clock-face disc that turns, tilts and zooms, with gems floating over it and capstones on the rim. New skills include Crimson Moon, Freeze Frame, Overtime, Murder (a sweep of crows), Roc, Phoenix, Detonate, Shrapnel, Overkill, Execute, Showtime, Bullet Time, Deja Vu, Treasure, Interest, Midas and Alchemy.
+- The clock emblem: a 3D coin whose hands run backwards, with THE LOOP orbiting it on a tilted ring.
+- `?rich` fills the bank, for trying the board.
+
+### Changed
+
+- The cursor strikes by itself at every mark in reach; no clicking.
+- The menu words fan out radially from the portrait, each tilted along its line from it.
+- The launcher reads PLAY (or the next day) instead of THE LOOP's old tagline.
+- Saves from v1.3.0 carry over onto the new board.
+
+### Removed
+
+- PARADOX, now that rewinding keeps your ink by default.
+
 ## v1.3.0 - 2026-12-11
 
 ### Added
