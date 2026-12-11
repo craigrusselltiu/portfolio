@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.5.3 - 2026-12-11
+
+### Changed
+
+- Music is background only: the NOW PLAYING card, HIDE and the MUSIC button are gone, and phones play it too. SOUND OFF silences it.
+
+### Fixed
+
+- Music starting muted. The player is made on the first click or key instead of with the page, which had left the browser allowing it only silent playback.
+
 ## v1.5.2 - 2026-12-11
 
 ### Fixed

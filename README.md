@@ -29,9 +29,10 @@ rim. Drag the board to turn and tilt it; the wheel zooms.
 - **Hold R** (or the tape under the day's panel) to rewind mid-day. Each day has a few seconds of tape; TAPE, RECALL and HOURGLASS give more.
 - Ghosts of past days replay your strikes, because Fowlr replays the day deterministically. Fowlr birds, crows, a red moon and stopped time join in as you learn more.
 - Learn the four capstones, then break the loop at the core. Progress is saved in your browser; hold the reset button on the board to wipe it.
-- Music is the Persona 5 soundtrack, played from its official YouTube uploads in a small player
-  in the corner: Wake Up, Get Up, Get Out There on the site, Last Surprise during a day, Beneath the
-  Mask on the board and Life Will Change for the finale. HIDE stops it; phones start with it folded.
+- Background music is the Persona 5 soundtrack, streamed from its official YouTube uploads with no
+  visible player, starting on the first click or key: Wake Up, Get Up, Get Out There on the site,
+  Last Surprise during a day, Beneath the Mask on the board and Life Will Change for the finale.
+  SOUND OFF silences it with the effects.
 - `?bot` adds a test autoplayer and `?rich` fills the bank, for trying the board.
 
 ## Building

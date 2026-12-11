@@ -35,21 +35,7 @@
   #fallback li { break-inside: avoid; margin: 0 0 1.4em; }
   #fallback a { color: var(--paper); font-weight: 800; text-decoration: none; border-bottom: 3px solid var(--red); }
   #fallback p { margin: .2em 0 0; opacity: .75; max-width: 55ch; }
-  #music { position: fixed; right: 18px; bottom: 58px; width: 200px; z-index: 1; transform: translateX(calc(100% + 60px)) rotate(-3deg); transition: transform .5s cubic-bezier(.2, 1.4, .4, 1); font: 900 12px/1.1 system-ui, sans-serif; }
-  #music.show { transform: rotate(-3deg); }
-  #music::before { content: ""; position: absolute; inset: -10px -10px -12px -14px; background: var(--ink); clip-path: polygon(4% 0, 100% 2%, 97% 100%, 0 96%); z-index: -1; box-shadow: 0 0 0 3px var(--paper); }
-  #music::after { content: ""; position: absolute; inset: -16px -4px -4px -20px; background: var(--red); clip-path: polygon(0 3%, 96% 0, 100% 97%, 3% 100%); z-index: -2; }
-  #music .tag { display: inline-block; background: var(--red); color: var(--ink); padding: 3px 8px; margin: 0 0 6px -4px; letter-spacing: .14em; transform: skewX(-12deg); }
-  #music .jacket { width: 200px; height: 200px; background: #000; }
-  #music .jacket iframe { display: block; }
-  #music .title { margin-top: 7px; font: 900 italic 17px/1.05 Georgia, serif; color: var(--paper); letter-spacing: -.01em; }
-  #music .by { margin-top: 3px; font: 700 9px/1.2 ui-monospace, monospace; letter-spacing: .12em; color: var(--cyan); }
-  #music .hide, #mopen { cursor: pointer; border: 0; font: 900 11px/1 ui-monospace, monospace; letter-spacing: .16em; }
-  #music .hide { position: absolute; right: -4px; top: -2px; background: var(--paper); color: var(--ink); padding: 4px 7px; transform: skewX(-12deg); }
-  #music .hide:hover, #mopen:hover { background: var(--red); color: var(--paper); }
-  #mopen { position: fixed; right: 18px; bottom: 58px; z-index: 1; display: none; background: var(--paper); color: var(--ink); padding: 8px 12px; transform: rotate(-3deg) skewX(-12deg); box-shadow: 4px 4px 0 var(--red); }
-  #mopen.show { display: block; }
-  @media (max-width: 700px), (max-height: 520px) { #music { right: 12px; bottom: 96px; transform-origin: bottom right; } #music.show { transform: rotate(-3deg); } #mopen { bottom: 96px; } }
+  #music { position: fixed; left: 0; bottom: 0; width: 200px; height: 200px; opacity: 0; pointer-events: none; z-index: -1; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
@@ -57,14 +43,7 @@
 <canvas id="stage" tabindex="0" aria-label="Interactive portfolio of Craig Russell Tiu"></canvas>
 <div id="load"><div class="slash"></div><div class="word">LOADING</div><div class="pct">0%</div></div>
 
-<aside id="music" aria-label="Music">
-  <div class="tag">NOW PLAYING</div>
-  <div class="jacket"><div id="yt"></div></div>
-  <div class="title"></div>
-  <div class="by">PERSONA 5 OST &middot; ATLUS SOUND TEAM</div>
-  <button class="hide" type="button">HIDE</button>
-</aside>
-<button id="mopen" type="button">MUSIC</button>
+<div id="music" aria-hidden="true"><div id="yt"></div></div>
 
 <main id="fallback">
   <h1>CRAIG RUSSELL <span>TIU</span></h1>
@@ -189,24 +168,21 @@
     (SOUNDS[name] || (() => {}))();
   }
 
-  // ------------------------------------------------------------ music: the official uploads
-  // The Persona 5 soundtrack plays from its official YouTube uploads, in a player that stays
-  // on screen. Each part of the site has its track; each track resumes where it left off.
+  // ------------------------------------------------------------ music: background only
+  // The Persona 5 soundtrack streams from its official YouTube uploads through a player kept
+  // out of sight. It is created on the first touch or key: a player made before that is told
+  // by the browser it may only play silently. Each track resumes where it left off.
   const TRACKS = [
-    { ids: ["azNG-AU0eGg", "7mx87gYF6ts"], title: "WAKE UP, GET UP, GET OUT THERE" },
-    { ids: ["ZNGqBDRJgvo"], title: "LAST SURPRISE" },
-    { ids: ["w7Cm74nDhac", "U2Qd9TRY1Ro"], title: "BENEATH THE MASK" },
-    { ids: ["2AWc3DRmj1U", "wPaCgNDwqqs"], title: "LIFE WILL CHANGE" },
+    ["azNG-AU0eGg", "7mx87gYF6ts"], // Wake Up, Get Up, Get Out There
+    ["ZNGqBDRJgvo"],                // Last Surprise
+    ["w7Cm74nDhac", "U2Qd9TRY1Ro"], // Beneath the Mask
+    ["2AWc3DRmj1U", "wPaCgNDwqqs"], // Life Will Change
   ];
   const music = (() => {
-    const card = document.getElementById("music"), open = document.getElementById("mopen");
-    const title = card.querySelector(".title");
-    let player = null, ready = false, want = 0, cur = -1, cued = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
-    // Phones start with the player folded away: it would cover too much of a small screen.
-    const stored = localStorage.getItem("fowlr-music");
-    let off = stored === "off" || (touch && stored !== "on");
+    const card = document.getElementById("music");
+    let player = null, ready = false, want = 0, cur = -1, on = false, quiet = false, fadeTimer = 0, calmSince = 0;
     const at = {}, alt = TRACKS.map(() => 0);
-    const VOL = 38;
+    const VOL = 45;
     function fade(to, ms, then) {
       clearInterval(fadeTimer);
       if (!player || !ready || ms <= 0) { if (player && ready) player.setVolume(to); then && then(); return; }
@@ -217,95 +193,64 @@
         if (k >= 1) { clearInterval(fadeTimer); then && then(); }
       }, 30);
     }
-    function id(i) { return TRACKS[i].ids[alt[i]]; }
-    function show(i) { title.textContent = TRACKS[i].title; }
+    function id(i) { return TRACKS[i][alt[i]]; }
+    function unmute() {
+      if (!player || !ready || quiet || cur < 0) return;
+      if (player.isMuted()) player.unMute();
+      if (player.getPlayerState() !== YT.PlayerState.PLAYING && player.getPlayerState() !== YT.PlayerState.BUFFERING) player.playVideo();
+      card.dataset.muted = player.isMuted();
+    }
     function start(i) {
-      if (!ready || off) return;
+      if (!ready) return;
       if (cur >= 0) at[id(cur)] = player.getCurrentTime();
       cur = i;
-      show(i);
-      player.setVolume(0);
       player.unMute();
-      // A track cued while the page loaded is already waiting: play it rather than reload it.
-      if (i === cued) player.playVideo(); else player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
-      cued = -1;
-      if (!quiet) fade(VOL, 1400);
+      player.setVolume(quiet ? 0 : VOL);
+      player.loadVideoById({ videoId: id(i), startSeconds: at[id(i)] || 0 });
     }
     function sync() {
-      if (!ready || off || !on) return;
+      if (!ready || !on) return;
       if (want !== cur) fade(0, cur < 0 ? 0 : 500, () => start(want));
     }
     function boot() {
-      if (player || off) return;
+      if (player) return;
       player = new YT.Player("yt", {
         width: 200, height: 200, host: "https://www.youtube-nocookie.com",
-        playerVars: { playsinline: 1, rel: 0, controls: 1, disablekb: 1, fs: 0, iv_load_policy: 3 },
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 },
         events: {
-          onReady() {
-            ready = true;
-            if (on) return sync();
-            // Before the first touch: cue the page's track so it starts at once when allowed.
-            show(want); player.setVolume(0); cued = want;
-            player.cueVideoById({ videoId: id(want), startSeconds: at[id(want)] || 0 });
-          },
+          onReady() { ready = true; sync(); },
           onStateChange(e) {
-            // YouTube falls back to playing muted when it thinks sound is not allowed: undo that.
-            if (e.data === YT.PlayerState.PLAYING) unmute();
             card.dataset.state = e.data;
+            if (e.data === YT.PlayerState.PLAYING) unmute();
             if (e.data === YT.PlayerState.ENDED) { at[id(cur)] = 0; player.seekTo(0); player.playVideo(); }
           },
           onError(e) {
             card.dataset.error = e.data;
-            // An upload that will not play here: try the track's other upload, then move on.
-            if (cur < 0) return;
-            if (alt[cur] + 1 < TRACKS[cur].ids.length) { alt[cur]++; const i = cur; cur = -1; start(i); }
+            // An upload that will not play here: try the track's other upload.
+            if (cur >= 0 && alt[cur] + 1 < TRACKS[cur].length) { alt[cur]++; const i = cur; cur = -1; start(i); }
           },
         },
       });
     }
+    // The API script loads with the page; the player waits for the first touch or key.
+    let api = false;
     function load() {
-      if (off || window.YT && window.YT.Player) return boot();
-      window.onYouTubeIframeAPIReady = boot;
+      if (window.YT && window.YT.Player) return on && boot();
+      if (api) return;
+      api = true;
+      window.onYouTubeIframeAPIReady = () => on && boot();
       const s = document.createElement("script");
       s.src = "https://www.youtube.com/iframe_api";
       document.head.appendChild(s);
     }
-    function unmute() {
-      if (!player || !ready || off || quiet || cur < 0) return;
-      if (player.isMuted()) player.unMute();
-      card.dataset.muted = player.isMuted();
+    addEventListener("load", load, { once: true });
+    // The first touch or key starts it; every later one lifts any mute the player put on.
+    function gesture() {
+      if (!on) { on = true; load(); }
+      unmute();
     }
-    function layout() {
-      card.classList.toggle("show", !off);
-      open.classList.toggle("show", off);
-    }
-    // The first touch or key starts it: browsers only let sound play after one.
-    function first() {
-      if (on) return;
-      on = true;
-      removeEventListener("pointerdown", first, true);
-      removeEventListener("keydown", first, true);
-      layout();
-      load();
-      sync();
-    }
-    addEventListener("pointerdown", first, true);
-    addEventListener("keydown", first, true);
-    // Every touch or key also lifts a mute YouTube put on, since each one allows sound again.
-    addEventListener("pointerdown", unmute, true);
-    addEventListener("keydown", unmute, true);
-    // Load the player as soon as the page has, so the music is ready before the first touch.
-    addEventListener("load", () => { layout(); load(); }, { once: true });
-    card.querySelector(".hide").addEventListener("click", () => {
-      off = true; localStorage.setItem("fowlr-music", "off");
-      if (player && ready) { at[id(cur)] = player.getCurrentTime(); player.stopVideo(); }
-      cur = -1; layout();
-    });
-    open.addEventListener("click", () => {
-      off = false; localStorage.setItem("fowlr-music", "on");
-      layout();
-      if (player) sync(); else load();
-    });
+    addEventListener("pointerdown", gesture, true);
+    addEventListener("keydown", gesture, true);
     return {
       // Leaving a day waits a few seconds, so a quick restart does not flip the track.
       mood(m) {
@@ -318,7 +263,7 @@
         }
         if (next !== want) { want = next; sync(); }
       },
-      mute(q) { quiet = q; if (player && ready) fade(q ? 0 : VOL, 400); },
+      mute(q) { quiet = q; if (player && ready) { if (!q) player.unMute(); fade(q ? 0 : VOL, 400); } },
     };
   })();
 
